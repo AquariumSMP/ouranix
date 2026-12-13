@@ -175,21 +175,59 @@ pub fn apply_parsed_schematic(
                 .and_then(|v| v.as_compound())
                 .map(vec3_from_compound)
                 .unwrap_or([0, 0, 0]);
-            let ax = sz[0].abs();
-            let ay = sz[1].abs();
-            let az = sz[2].abs();
-            if ax == 0 || ay == 0 || az == 0 {
+            let ax64 = i64::from(sz[0]).abs();
+            let ay64 = i64::from(sz[1]).abs();
+            let az64 = i64::from(sz[2]).abs();
+            if ax64 == 0 || ay64 == 0 || az64 == 0 {
                 continue;
             }
+            const MAX_SCHEM_DIM: i64 = 16_384;
+            const MAX_SCHEM_VOL: u64 = 64_000_000;
+            if ax64 > MAX_SCHEM_DIM || ay64 > MAX_SCHEM_DIM || az64 > MAX_SCHEM_DIM {
+                return Err(format!(
+                    "Litematic region '{}' dimensions ({}x{}x{}) exceed safety limit of {} per axis",
+                    rname, ax64, ay64, az64, MAX_SCHEM_DIM
+                ));
+            }
+            let reg_vol = (ax64 as u64)
+                .checked_mul(ay64 as u64)
+                .and_then(|v| v.checked_mul(az64 as u64))
+                .ok_or_else(|| format!("Litematic region '{}' volume overflow", rname))?;
+            if reg_vol > MAX_SCHEM_VOL {
+                return Err(format!(
+                    "Litematic region '{}' volume ({} voxels) exceeds safety cap of {} voxels",
+                    rname, reg_vol, MAX_SCHEM_VOL
+                ));
+            }
+            let (ax, ay, az) = (ax64 as i32, ay64 as i32, az64 as i32);
             // Litematica spec: negative size extends backwards from Position inclusive!
-            let sx = pos[0] + if sz[0] < 0 { sz[0] + 1 } else { 0 };
-            let sy = pos[1] + if sz[1] < 0 { sz[1] + 1 } else { 0 };
-            let sz_start = pos[2] + if sz[2] < 0 { sz[2] + 1 } else { 0 };
+            let sx = pos[0].saturating_add(if sz[0] < 0 {
+                sz[0].saturating_add(1)
+            } else {
+                0
+            });
+            let sy = pos[1].saturating_add(if sz[1] < 0 {
+                sz[1].saturating_add(1)
+            } else {
+                0
+            });
+            let sz_start = pos[2].saturating_add(if sz[2] < 0 {
+                sz[2].saturating_add(1)
+            } else {
+                0
+            });
 
             let pal_list = match rc.get("BlockStatePalette").and_then(|v| v.as_list()) {
                 Some(p) if !p.is_empty() => p,
                 _ => continue,
             };
+            if pal_list.len() > 65_536 {
+                return Err(format!(
+                    "Litematic region '{}' palette size {} exceeds safety cap of 65536",
+                    rname,
+                    pal_list.len()
+                ));
+            }
             let states = rc
                 .get("BlockStates")
                 .and_then(|v| v.as_long_array())
@@ -198,9 +236,9 @@ pub fn apply_parsed_schematic(
             g_min[0] = g_min[0].min(sx);
             g_min[1] = g_min[1].min(sy);
             g_min[2] = g_min[2].min(sz_start);
-            g_max[0] = g_max[0].max(sx + ax - 1);
-            g_max[1] = g_max[1].max(sy + ay - 1);
-            g_max[2] = g_max[2].max(sz_start + az - 1);
+            g_max[0] = g_max[0].max(sx.saturating_add(ax - 1));
+            g_max[1] = g_max[1].max(sy.saturating_add(ay - 1));
+            g_max[2] = g_max[2].max(sz_start.saturating_add(az - 1));
 
             parsed_regs.push(LiteRegion {
                 name: rname.clone(),
@@ -219,10 +257,40 @@ pub fn apply_parsed_schematic(
         if parsed_regs.is_empty() {
             return Err("Litematic file contains no valid block regions".to_string());
         }
+        let cum_vol: u64 = parsed_regs
+            .iter()
+            .try_fold(0u64, |acc, r| {
+                let rv = (r.abs_size[0] as u64)
+                    .checked_mul(r.abs_size[1] as u64)
+                    .and_then(|v| v.checked_mul(r.abs_size[2] as u64))?;
+                acc.checked_add(rv)
+            })
+            .ok_or("Litematic cumulative volume overflow")?;
+        if cum_vol > 64_000_000 {
+            return Err(format!(
+                "Litematic cumulative volume ({} voxels) exceeds safety cap of 64,000,000 voxels",
+                cum_vol
+            ));
+        }
 
-        let total_w = g_max[0] - g_min[0] + 1;
-        let total_h = g_max[1] - g_min[1] + 1;
-        let total_d = g_max[2] - g_min[2] + 1;
+        let total_w_i64 = i64::from(g_max[0]) - i64::from(g_min[0]) + 1;
+        let total_h_i64 = i64::from(g_max[1]) - i64::from(g_min[1]) + 1;
+        let total_d_i64 = i64::from(g_max[2]) - i64::from(g_min[2]) + 1;
+        if total_w_i64 <= 0
+            || total_h_i64 <= 0
+            || total_d_i64 <= 0
+            || total_w_i64 > 16_384
+            || total_h_i64 > 16_384
+            || total_d_i64 > 16_384
+        {
+            return Err(format!(
+                "Litematic bounding dimensions ({}x{}x{}) exceed safety limit of 16384 per axis",
+                total_w_i64, total_h_i64, total_d_i64
+            ));
+        }
+        let total_w = total_w_i64 as i32;
+        let total_h = total_h_i64 as i32;
+        let total_d = total_d_i64 as i32;
         ensure_world_y_bounds(world, oy, oy + total_h - 1);
 
         let mut total_pal = 0usize;
@@ -683,6 +751,25 @@ pub fn apply_parsed_schematic(
     if width == 0 || height == 0 || length == 0 {
         return Err("Schematic has zero dimensions".to_string());
     }
+    const MAX_SCHEM_DIM: usize = 16_384;
+    const MAX_SCHEM_VOL: u64 = 64_000_000;
+    if width > MAX_SCHEM_DIM || height > MAX_SCHEM_DIM || length > MAX_SCHEM_DIM {
+        return Err(format!(
+            "Schematic dimensions ({}x{}x{}) exceed safety limit of {} per axis",
+            width, height, length, MAX_SCHEM_DIM
+        ));
+    }
+    let total_vol = (width as u64)
+        .checked_mul(height as u64)
+        .and_then(|v| v.checked_mul(length as u64))
+        .ok_or_else(|| "Schematic volume overflow".to_string())?;
+    if total_vol > MAX_SCHEM_VOL {
+        return Err(format!(
+            "Schematic volume ({}x{}x{} = {} voxels) exceeds safety cap of {} voxels",
+            width, height, length, total_vol, MAX_SCHEM_VOL
+        ));
+    }
+    let total = total_vol as usize;
     ensure_world_y_bounds(world, oy, oy + height as i32 - 1);
 
     // Format 3: Sponge v3 (Blocks.Palette + Blocks.Data) or Sponge v2 (Palette + BlockData)
@@ -725,7 +812,6 @@ pub fn apply_parsed_schematic(
             }
         }
 
-        let total = width * height * length;
         let indices = decode_varints(block_data_raw, total);
         let mut tracker = PlacedTracker::new();
 

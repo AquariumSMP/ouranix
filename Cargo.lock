@@ -1387,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "ouranix"
-version = "1.8.3"
+version = "1.8.4"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1405,6 +1405,7 @@ dependencies = [
  "proptest",
  "rayon",
  "rhai",
+ "ring",
  "rustls",
  "same-file",
  "semver",
@@ -1420,7 +1421,7 @@ dependencies = [
 
 [[package]]
 name = "ouranix-core"
-version = "1.8.3"
+version = "1.8.4"
 dependencies = [
  "loom",
  "parking_lot",
@@ -1430,7 +1431,7 @@ dependencies = [
 
 [[package]]
 name = "ouranix-io"
-version = "1.8.3"
+version = "1.8.4"
 dependencies = [
  "flate2",
  "image",
@@ -1439,7 +1440,7 @@ dependencies = [
 
 [[package]]
 name = "ouranix-mcp"
-version = "1.8.3"
+version = "1.8.4"
 dependencies = [
  "serde",
  "serde_json",

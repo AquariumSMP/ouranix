@@ -23,7 +23,7 @@ pub use api_assets::notify_library_updated;
 use api_assets::*;
 use api_mcp_ws::*;
 use api_world::*;
-pub use security::{AuthExchangeStore, DEFAULT_HTTP_MAX_CONCURRENT, HttpRateLimiter};
+pub use security::{AuthExchangeStore, DEFAULT_HTTP_MAX_CONCURRENT, HttpRateLimiter, csprng_hex};
 use security::{catch_panic_middleware, security_and_cors_middleware};
 
 /// Zero-Backpressure WebSocket event channel!
@@ -144,6 +144,52 @@ pub struct AppState {
     pub mutation_ledger: Arc<crate::mcp::MutationLedger>,
     /// Bounded short-TTL single-use nonce store for `POST /api/auth/exchange` -> `/?code=<nonce>`.
     pub auth_exchange: Arc<parking_lot::Mutex<AuthExchangeStore>>,
+}
+
+impl AppState {
+    /// Build an isolated clone of `AppState` backed by a single ephemeral `WorkflowEntry` containing
+    /// `snap_world` and an isolated `TcpPartLedger`, so `dry_run` previews NEVER mutate the live world,
+    /// NEVER touch live undo history, and NEVER swallow Studio broadcasts of concurrent real edits.
+    pub fn clone_for_isolated_dry_run(
+        &self,
+        wf: &WorkflowEntry,
+        snap_world: crate::world::World,
+    ) -> (Arc<Self>, Arc<WorkflowEntry>) {
+        let dry_wf = Arc::new(WorkflowEntry::new_ephemeral_dry_run(wf, snap_world));
+        let dry_workflows = WorkflowManager::new_ephemeral_single(
+            dry_wf.clone(),
+            self.assets_dir.clone(),
+            self.workflows.projects_dir.clone(),
+            self.mods.clone(),
+        );
+        let dry_state = Arc::new(Self {
+            workflows: dry_workflows,
+            mods: self.mods.clone(),
+            library: self.library.clone(),
+            prompt_perturb: self.prompt_perturb.clone(),
+            user_config: self.user_config.clone(),
+            config_path: self.config_path.clone(),
+            sse_sessions: Arc::new(parking_lot::RwLock::new(HashMap::new())),
+            studio_jobs: Arc::new(parking_lot::RwLock::new(HashMap::new())),
+            assets_dir: self.assets_dir.clone(),
+            exports_dir: self.exports_dir.clone(),
+            web_dir: self.web_dir.clone(),
+            port: self.port,
+            tcp_port: self.tcp_port,
+            allow_remote: self.allow_remote,
+            trusted_proxy: self.trusted_proxy,
+            auth_token: self.auth_token.clone(),
+            audit_log: self.audit_log.clone(),
+            http_inflight_sem: self.http_inflight_sem.clone(),
+            http_rate_limiter: self.http_rate_limiter.clone(),
+            tcp_part_ledger: Arc::new(self.tcp_part_ledger.clone_snapshot()),
+            capture_dedup: self.capture_dedup.clone(),
+            weak_ledger: self.weak_ledger.clone(),
+            mutation_ledger: self.mutation_ledger.clone(),
+            auth_exchange: self.auth_exchange.clone(),
+        });
+        (dry_state, dry_wf)
+    }
 }
 
 pub fn broadcast_workflow_dirty(

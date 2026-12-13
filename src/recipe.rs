@@ -707,14 +707,27 @@ pub async fn replay_recipe(
         fs::create_dir_all(&out_dir)
             .map_err(|e| format!("Failed creating replay export dir: {}", e))?;
         let stem = crate::projects::sanitize_world_id(&recipe.name);
-        let reg = state.mods.read();
-        let w = wf.world.read();
+        let want_ovz = expanded_formats
+            .iter()
+            .any(|f| matches!(f.as_str(), "ouranix" | "ovz"));
+        let (snap, ovz_bytes) = {
+            let reg = state.mods.read();
+            let w = wf.world.read();
+            let ovz = if want_ovz {
+                Some(encode_world_ovz_with_mods(&w, Some(&reg))?)
+            } else {
+                None
+            };
+            (w.clone_for_studio(false), ovz)
+        };
         for fmt in expanded_formats {
             match fmt.as_str() {
                 "ouranix" | "ovz" => {
-                    let bytes = encode_world_ovz_with_mods(&w, Some(&reg))?;
+                    let bytes = ovz_bytes.as_deref().ok_or_else(|| {
+                        "Internal error: missing encoded ovz snapshot".to_string()
+                    })?;
                     let p = out_dir.join(format!("{}.ouranix", stem));
-                    fs::write(&p, &bytes)
+                    fs::write(&p, bytes)
                         .map_err(|e| format!("Write '{}' failed: {}", p.display(), e))?;
                     exported_files.push(json!({
                         "format": "ouranix",
@@ -726,7 +739,7 @@ pub async fn replay_recipe(
                     let mc_ver =
                         crate::mc_version::McVersion::parse(&recipe.mc_version).unwrap_or_default();
                     let res = crate::export_mca::export_litematic_with_version(
-                        &w,
+                        &snap,
                         None,
                         &out_dir,
                         Some(&stem),
@@ -739,7 +752,7 @@ pub async fn replay_recipe(
                     let mc_ver =
                         crate::mc_version::McVersion::parse(&recipe.mc_version).unwrap_or_default();
                     let res = crate::export_mca::export_schem_v3(
-                        &w,
+                        &snap,
                         None,
                         &out_dir,
                         Some(&stem),
@@ -751,7 +764,7 @@ pub async fn replay_recipe(
                     let mc_ver =
                         crate::mc_version::McVersion::parse(&recipe.mc_version).unwrap_or_default();
                     let res = crate::export_mca::export_world_mc12111(
-                        &w,
+                        &snap,
                         &out_dir,
                         &state.assets_dir,
                         Some(&stem),
@@ -762,7 +775,7 @@ pub async fn replay_recipe(
                 }
                 "blueprint-html" | "blueprint_html" | "blueprint" => {
                     let res = crate::export_blueprint_html::export_blueprint_html(
-                        &w,
+                        &snap,
                         &out_dir,
                         Some(&stem),
                         None,

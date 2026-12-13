@@ -691,6 +691,7 @@ pub fn export_world_mc12111(
     name_override: Option<&str>,
     ver_override: Option<McVersion>,
 ) -> std::io::Result<ExportResult> {
+    crate::lock_order::assert_no_world_lock_for_io("export_world_mc12111");
     let t0 = Instant::now();
     let ver = ver_override.unwrap_or(world.mc_version);
     let raw_name = name_override.unwrap_or(&world.name).trim();
@@ -905,6 +906,7 @@ pub fn patch_world_mc_inplace(
     ver_override: Option<McVersion>,
     create_backup: bool,
 ) -> std::io::Result<PatchWorldResult> {
+    crate::lock_order::assert_no_world_lock_for_io("patch_world_mc_inplace");
     let t0 = Instant::now();
     if !target_world_dir.is_dir() {
         return Err(std::io::Error::new(

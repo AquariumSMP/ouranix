@@ -41,6 +41,36 @@ impl WorkflowManager {
         Self::init_with_safe_mode(assets_dir, projects_dir, mods, false)
     }
 
+    /// Construct a zero-disk-I/O single-world `WorkflowManager` for isolated `dry_run` preview execution.
+    pub fn new_ephemeral_single(
+        entry: Arc<WorkflowEntry>,
+        assets_dir: PathBuf,
+        projects_dir: PathBuf,
+        mods: Arc<crate::lock_order::ModsRwLock<crate::mods::ModRegistry>>,
+    ) -> Self {
+        let (tx_global, _) = broadcast::channel(64);
+        let id = entry.id.clone();
+        let mut map = BTreeMap::new();
+        map.insert(id.clone(), entry);
+        Self {
+            entries: RwLock::new(map),
+            active_id: RwLock::new(id),
+            tx_global,
+            assets_dir,
+            projects_dir: projects_dir.clone(),
+            mods,
+            max_resident_worlds: RwLock::new(0),
+            max_undo_depth: RwLock::new(48),
+            access_clock: std::sync::atomic::AtomicU64::new(2),
+            pending_recovery: RwLock::new(None),
+            safe_mode: true,
+            corrupted_worlds: RwLock::new(Vec::new()),
+            decisions: Arc::new(crate::decisions::DecisionRegistry::new(
+                projects_dir.clone(),
+            )),
+        }
+    }
+
     pub fn init_with_safe_mode(
         assets_dir: PathBuf,
         projects_dir: PathBuf,
@@ -249,7 +279,7 @@ impl WorkflowManager {
             active_id: RwLock::new(first_id),
             tx_global,
             assets_dir,
-            projects_dir,
+            projects_dir: projects_dir.clone(),
             mods,
             max_resident_worlds: RwLock::new(8),
             max_undo_depth: RwLock::new(32),

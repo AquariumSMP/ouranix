@@ -284,6 +284,12 @@ pub(super) async fn dispatch(
                     Some("minecraft") | Some("all")
                 );
 
+            // Strict ascending lock order (CONTRIBUTING.md #3): read Library (10) before Mods (20) -> World (30)
+            let lib_dir = if use_tree_engine {
+                Some(state.library.read().library_dir.clone())
+            } else {
+                None
+            };
             let m = state.mods.read();
             if use_tree_engine {
                 let eff_mc_ver: Option<McVersion> =
@@ -294,7 +300,7 @@ pub(super) async fn dispatch(
                             Some(wf.world.read().mc_version)
                         }
                     };
-                let lib_dir = state.library.read().library_dir.clone();
+                let lib_dir = lib_dir.unwrap_or_default();
                 let aff = crate::affordance::get_or_build_index(&m, &state.assets_dir, &lib_dir);
                 let eff_scope = scope_arg
                     .map(|s| s.trim().to_lowercase())

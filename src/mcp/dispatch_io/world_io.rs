@@ -2,7 +2,9 @@ use crate::export_mca::{
     export_legacy_schematic, export_litematic_with_version, export_schem_v3, export_world_mc12111,
     patch_world_mc_inplace,
 };
-use crate::import_world::{ImportOptions, apply_ovox_bytes, import_world_or_schem};
+use crate::import_world::{
+    ImportOptions, apply_ovox_bytes, apply_staged_world_import, stage_import_world_or_schem,
+};
 use crate::mapart::{MapArtConfig, build_mapart_in_world};
 use crate::mc_version::{McVersion, normalize_mod_loader};
 use crate::mcp::text_ok;
@@ -118,9 +120,16 @@ pub(super) async fn dispatch(
                     .map(|s| s.to_string())
                     .filter(|s| !s.trim().is_empty()),
             };
+            let opts_stage = opts.clone();
+            let resolved_stage = resolved.clone();
+            let staged = tokio::task::spawn_blocking(move || {
+                stage_import_world_or_schem(&resolved_stage, &opts_stage)
+            })
+            .await
+            .map_err(|e| format!("World import worker failed: {}", e))??;
             let (rep, dirty, removed, info, displays) = {
                 let mut w = wf.world.write();
-                let (r, d, rem) = import_world_or_schem(&mut w, &resolved, &opts)?;
+                let (r, d, rem) = apply_staged_world_import(&mut w, staged, &opts)?;
                 (r, d, rem, w.info(), w.display_entities.clone())
             };
             if clear_first {
@@ -407,10 +416,13 @@ pub(super) async fn dispatch(
                     broadcast_workflow_dirty(&state, &wf, dirty, "自动校正原版与模组方块连接状态");
                 }
             }
-            let res = {
-                let w = wf.world.read();
-                export_schem_v3(&w, bounds, &state.exports_dir, name_ov.as_deref(), ver_ov)?
-            };
+            let snap = wf.world.read().clone_for_studio(false);
+            let exp_dir = state.exports_dir.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                export_schem_v3(&snap, bounds, &exp_dir, name_ov.as_deref(), ver_ov)
+            })
+            .await
+            .map_err(|e| format!("Schem export worker failed: {}", e))??;
             Ok(text_ok(serde_json::to_value(res).map_err(|e| {
                 format!("Serialize export result failed: {}", e)
             })?))
@@ -467,17 +479,20 @@ pub(super) async fn dispatch(
                 .get("litematic_version")
                 .and_then(|v| v.as_i64())
                 .map(|v| v as i32);
-            let res = {
-                let w = wf.world.read();
+            let snap = wf.world.read().clone_for_studio(false);
+            let exp_dir = state.exports_dir.clone();
+            let res = tokio::task::spawn_blocking(move || {
                 export_litematic_with_version(
-                    &w,
+                    &snap,
                     bounds,
-                    &state.exports_dir,
+                    &exp_dir,
                     name_ov.as_deref(),
                     ver_ov,
                     lit_ver_ov,
-                )?
-            };
+                )
+            })
+            .await
+            .map_err(|e| format!("Litematic export worker failed: {}", e))??;
             Ok(text_ok(serde_json::to_value(res).map_err(|e| {
                 format!("Serialize export result failed: {}", e)
             })?))
@@ -513,10 +528,13 @@ pub(super) async fn dispatch(
                     raw_b
                 }
             };
-            let res = {
-                let w = wf.world.read();
-                export_legacy_schematic(&w, bounds, &state.exports_dir, name_ov.as_deref())?
-            };
+            let snap = wf.world.read().clone_for_studio(false);
+            let exp_dir = state.exports_dir.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                export_legacy_schematic(&snap, bounds, &exp_dir, name_ov.as_deref())
+            })
+            .await
+            .map_err(|e| format!("Legacy schematic export worker failed: {}", e))??;
             Ok(text_ok(serde_json::to_value(res).map_err(|e| {
                 format!("Serialize export result failed: {}", e)
             })?))
@@ -727,15 +745,19 @@ pub(super) async fn dispatch(
             }
             if fmt == "bom_md" || fmt == "bom_csv" {
                 let bom_fmt = if fmt == "bom_csv" { "csv" } else { "md" };
-                let w = wf.world.read();
-                let ename = name_ov.unwrap_or_else(|| w.name.clone());
-                let (path, filename, rep) = crate::export_glb::export_bom_file(
-                    &w,
-                    &state.exports_dir,
-                    &ename,
-                    bom_fmt,
-                    bounds_opt,
-                )?;
+                let (snap, ename) = {
+                    let w = wf.world.read();
+                    (
+                        w.clone_for_studio(false),
+                        name_ov.unwrap_or_else(|| w.name.clone()),
+                    )
+                };
+                let exp_dir = state.exports_dir.clone();
+                let (path, filename, rep) = tokio::task::spawn_blocking(move || {
+                    crate::export_glb::export_bom_file(&snap, &exp_dir, &ename, bom_fmt, bounds_opt)
+                })
+                .await
+                .map_err(|e| format!("BOM export worker failed: {}", e))??;
                 return Ok(text_ok(json!({
                     "ok": true,
                     "format": fmt,
@@ -756,17 +778,20 @@ pub(super) async fn dispatch(
                     .get("litematic_version")
                     .and_then(|v| v.as_i64())
                     .map(|n| n as i32);
-                let res = {
-                    let w = wf.world.read();
+                let snap = wf.world.read().clone_for_studio(false);
+                let exp_dir = state.exports_dir.clone();
+                let res = tokio::task::spawn_blocking(move || {
                     export_litematic_with_version(
-                        &w,
+                        &snap,
                         bounds_opt,
-                        &state.exports_dir,
+                        &exp_dir,
                         name_ov.as_deref(),
                         ver_ov,
                         lit_ver_ov,
-                    )?
-                };
+                    )
+                })
+                .await
+                .map_err(|e| format!("Litematic export worker failed: {}", e))??;
                 return Ok(text_ok(json!({
                     "ok": true,
                     "format": "litematic",
@@ -775,16 +800,13 @@ pub(super) async fn dispatch(
                 })));
             }
             if fmt == "schem" {
-                let res = {
-                    let w = wf.world.read();
-                    export_schem_v3(
-                        &w,
-                        bounds_opt,
-                        &state.exports_dir,
-                        name_ov.as_deref(),
-                        ver_ov,
-                    )?
-                };
+                let snap = wf.world.read().clone_for_studio(false);
+                let exp_dir = state.exports_dir.clone();
+                let res = tokio::task::spawn_blocking(move || {
+                    export_schem_v3(&snap, bounds_opt, &exp_dir, name_ov.as_deref(), ver_ov)
+                })
+                .await
+                .map_err(|e| format!("Schem export worker failed: {}", e))??;
                 return Ok(text_ok(json!({
                     "ok": true,
                     "format": "schem",
@@ -793,10 +815,13 @@ pub(super) async fn dispatch(
                 })));
             }
             if fmt == "schematic" {
-                let res = {
-                    let w = wf.world.read();
-                    export_legacy_schematic(&w, bounds_opt, &state.exports_dir, name_ov.as_deref())?
-                };
+                let snap = wf.world.read().clone_for_studio(false);
+                let exp_dir = state.exports_dir.clone();
+                let res = tokio::task::spawn_blocking(move || {
+                    export_legacy_schematic(&snap, bounds_opt, &exp_dir, name_ov.as_deref())
+                })
+                .await
+                .map_err(|e| format!("Legacy schematic export worker failed: {}", e))??;
                 return Ok(text_ok(json!({
                     "ok": true,
                     "format": "schematic",
@@ -819,27 +844,27 @@ pub(super) async fn dispatch(
                     "in-place world patch target",
                 )?;
                 let create_backup = args.get("backup").and_then(|v| v.as_bool()).unwrap_or(true);
-                let res = {
-                    let w = wf.world.read();
-                    patch_world_mc_inplace(&w, &resolved_patch, ver_ov, create_backup)
-                        .map_err(|e| format!("In-place patch failed: {}", e))?
-                };
+                let snap = wf.world.read().clone_for_studio(false);
+                let res = tokio::task::spawn_blocking(move || {
+                    patch_world_mc_inplace(&snap, &resolved_patch, ver_ov, create_backup)
+                })
+                .await
+                .map_err(|e| format!("In-place patch worker failed: {}", e))?
+                .map_err(|e| format!("In-place patch failed: {}", e))?;
                 return Ok(text_ok(
                     serde_json::to_value(res)
                         .map_err(|e| format!("Serialize export result failed: {}", e))?,
                 ));
             }
-            let res = {
-                let w = wf.world.read();
-                export_world_mc12111(
-                    &w,
-                    &state.exports_dir,
-                    &state.assets_dir,
-                    name_ov.as_deref(),
-                    ver_ov,
-                )
-                .map_err(|e| format!("Export failed: {}", e))?
-            };
+            let snap = wf.world.read().clone_for_studio(false);
+            let exp_dir = state.exports_dir.clone();
+            let assets_dir = state.assets_dir.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                export_world_mc12111(&snap, &exp_dir, &assets_dir, name_ov.as_deref(), ver_ov)
+            })
+            .await
+            .map_err(|e| format!("Export worker failed: {}", e))?
+            .map_err(|e| format!("Export failed: {}", e))?;
             let _ = wf.tx_ws.send(WsEvent::Text(
                 json!({
                     "type": "export_ready",

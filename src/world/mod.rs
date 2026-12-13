@@ -294,6 +294,16 @@ impl World {
         }
     }
 
+    /// Full isolated snapshot for `dry_run` preview execution (includes `templates`, `region_locks`,
+    /// `annotations`, and `parts`, with empty undo/redo stacks so live worlds are NEVER mutated or rolled back).
+    pub fn clone_for_dry_run(&self) -> Self {
+        let mut cloned = self.clone_for_studio(false);
+        cloned.templates = self.templates.clone();
+        cloned.region_locks = self.region_locks.clone();
+        cloned.annotations = self.annotations.clone();
+        cloned
+    }
+
     /// Lightweight empty World sharing this world's active Palette (including all imported Mod JARs,
     /// custom 3D `BakedBlockModel` definitions, and HD Resource Pack atlas via O(1) `Arc::clone`).
     pub fn empty_with_palette(&self) -> Self {

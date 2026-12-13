@@ -1,11 +1,31 @@
 use super::*;
 
+const MAX_NESTED_JAR_DEPTH: usize = 3;
+const MAX_NESTED_JARS_PER_ARCHIVE: usize = 32;
+
 impl ModRegistry {
     pub(super) fn ingest_jar_internal(
         &mut self,
         bytes: &[u8],
         filename: &str,
     ) -> Result<(LoadedModInfo, usize, usize, usize, Vec<Value>), String> {
+        let mut zip_total_bytes: u64 = 0;
+        self.ingest_jar_internal_bounded(bytes, filename, 0, &mut zip_total_bytes)
+    }
+
+    fn ingest_jar_internal_bounded(
+        &mut self,
+        bytes: &[u8],
+        filename: &str,
+        depth: usize,
+        zip_total_bytes: &mut u64,
+    ) -> Result<(LoadedModInfo, usize, usize, usize, Vec<Value>), String> {
+        if depth > MAX_NESTED_JAR_DEPTH {
+            return Err(format!(
+                "模组 {} 的嵌套 Jar-in-Jar 层级超过安全上限（最多 {} 层）",
+                filename, MAX_NESTED_JAR_DEPTH
+            ));
+        }
         let mut zf = ZipArchive::new(Cursor::new(bytes))
             .map_err(|e| format!("无效的 .jar/.zip 模组文件 ({}): {}", filename, e))?;
 
@@ -27,7 +47,6 @@ impl ModRegistry {
         let mut block_tags: HashMap<String, BTreeSet<String>> = HashMap::new(); // "ns:block" -> tags
         let mut block_emissive_hint: HashSet<String> = HashSet::new(); // "ns:block" -> light > 0
         let mut namespaces_seen: BTreeSet<String> = BTreeSet::new();
-        let mut zip_total_bytes: u64 = 0;
 
         for i in 0..zf.len() {
             let mut file = match zf.by_index(i) {
@@ -47,7 +66,7 @@ impl ModRegistry {
                 if let Ok(s) = crate::io_guard::read_zip_entry_string_bounded(
                     &mut file,
                     4 * 1024 * 1024,
-                    &mut zip_total_bytes,
+                    zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
                 ) && let Ok(v) = serde_json::from_str::<Value>(strip_utf8_bom_str(&s))
                 {
@@ -87,7 +106,7 @@ impl ModRegistry {
                 if let Ok(s) = crate::io_guard::read_zip_entry_string_bounded(
                     &mut file,
                     4 * 1024 * 1024,
-                    &mut zip_total_bytes,
+                    zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
                 ) && let Ok(v) = serde_json::from_str::<Value>(strip_utf8_bom_str(&s))
                 {
@@ -123,7 +142,7 @@ impl ModRegistry {
                 if let Ok(s) = crate::io_guard::read_zip_entry_string_bounded(
                     &mut file,
                     4 * 1024 * 1024,
-                    &mut zip_total_bytes,
+                    zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
                 ) {
                     let (id, nm, vr, ld, mcr) = parse_mods_toml_meta(&s, name.contains("neoforge"));
@@ -148,16 +167,19 @@ impl ModRegistry {
                 }
                 continue;
             }
-            // Capture small Jar-in-Jar candidates (Forge/NeoForge/Fabric multiloader wrappers) just in case top-level has 0 blockstates
+            // Capture bounded Jar-in-Jar candidates (Forge/NeoForge/Fabric multiloader wrappers) just in case top-level has 0 blockstates
             if (name.starts_with("META-INF/jars/") || name.starts_with("META-INF/jarjar/"))
                 && name.ends_with(".jar")
             {
-                if let Ok(buf) = crate::io_guard::read_zip_entry_bounded(
-                    &mut file,
-                    crate::io_guard::MAX_ZIP_ENTRY_BYTES,
-                    &mut zip_total_bytes,
-                    crate::io_guard::MAX_ZIP_TOTAL_BYTES,
-                ) {
+                if depth < MAX_NESTED_JAR_DEPTH
+                    && nested_jars.len() < MAX_NESTED_JARS_PER_ARCHIVE
+                    && let Ok(buf) = crate::io_guard::read_zip_entry_bounded(
+                        &mut file,
+                        crate::io_guard::MAX_ZIP_ENTRY_BYTES,
+                        zip_total_bytes,
+                        crate::io_guard::MAX_ZIP_TOTAL_BYTES,
+                    )
+                {
                     nested_jars.push((name, buf));
                 }
                 continue;
@@ -177,7 +199,7 @@ impl ModRegistry {
                     && let Ok(s) = crate::io_guard::read_zip_entry_string_bounded(
                         &mut file,
                         4 * 1024 * 1024,
-                        &mut zip_total_bytes,
+                        zip_total_bytes,
                         crate::io_guard::MAX_ZIP_TOTAL_BYTES,
                     )
                     && let Ok(v) = serde_json::from_str::<Value>(strip_utf8_bom_str(&s))
@@ -221,7 +243,7 @@ impl ModRegistry {
                 if let Ok(s) = crate::io_guard::read_zip_entry_string_bounded(
                     &mut file,
                     16 * 1024 * 1024,
-                    &mut zip_total_bytes,
+                    zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
                 ) && let Ok(map) =
                     serde_json::from_str::<HashMap<String, Value>>(strip_utf8_bom_str(&s))
@@ -248,7 +270,7 @@ impl ModRegistry {
                 if let Ok(buf) = crate::io_guard::read_zip_entry_bounded(
                     &mut file,
                     4 * 1024 * 1024,
-                    &mut zip_total_bytes,
+                    zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
                 ) {
                     namespaces_seen.insert(ns.to_lowercase());
@@ -265,7 +287,7 @@ impl ModRegistry {
                 if let Ok(s) = crate::io_guard::read_zip_entry_string_bounded(
                     &mut file,
                     4 * 1024 * 1024,
-                    &mut zip_total_bytes,
+                    zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
                 ) && let Ok(v) = serde_json::from_str::<Value>(strip_utf8_bom_str(&s))
                 {
@@ -283,7 +305,7 @@ impl ModRegistry {
                 if let Ok(mbuf) = crate::io_guard::read_zip_entry_bounded(
                     &mut file,
                     1024 * 1024,
-                    &mut zip_total_bytes,
+                    zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
                 ) {
                     tex_mcmeta.insert(
@@ -311,7 +333,7 @@ impl ModRegistry {
                     && let Ok(buf) = crate::io_guard::read_zip_entry_bounded(
                         &mut file,
                         8 * 1024 * 1024,
-                        &mut zip_total_bytes,
+                        zip_total_bytes,
                         crate::io_guard::MAX_ZIP_TOTAL_BYTES,
                     )
                 {
@@ -329,7 +351,7 @@ impl ModRegistry {
                 && let Ok(s) = crate::io_guard::read_zip_entry_string_bounded(
                     &mut file,
                     8 * 1024 * 1024,
-                    &mut zip_total_bytes,
+                    zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
                 )
                 && let Ok(v) = serde_json::from_str::<Value>(strip_utf8_bom_str(&s))
@@ -371,11 +393,31 @@ impl ModRegistry {
         }
 
         if blockstate_files.is_empty() {
-            // Fallback for Forge/NeoForge/Fabric Jar-in-Jar wrapper jars: inspect nested jars if present!
+            // Fallback for Forge/NeoForge/Fabric Jar-in-Jar wrapper jars: inspect nested jars
+            // with strict depth limit AND shared cumulative zip_total_bytes decompression budget!
+            let mut last_nested_err: Option<String> = None;
             for (nj_name, nj_bytes) in nested_jars {
-                if let Ok(res) = self.ingest_jar_internal(&nj_bytes, &nj_name) {
-                    return Ok(res);
+                if *zip_total_bytes >= crate::io_guard::MAX_ZIP_TOTAL_BYTES {
+                    return Err(format!(
+                        "模组 {} 的嵌套 Jar-in-Jar 累计解压字节超出安全上限 ({} bytes)",
+                        filename,
+                        crate::io_guard::MAX_ZIP_TOTAL_BYTES
+                    ));
                 }
+                match self.ingest_jar_internal_bounded(
+                    &nj_bytes,
+                    &nj_name,
+                    depth + 1,
+                    zip_total_bytes,
+                ) {
+                    Ok(res) => return Ok(res),
+                    Err(e) => last_nested_err = Some(e),
+                }
+            }
+            if let Some(err) = last_nested_err
+                && (err.contains("层级超过安全上限") || err.contains("累计解压字节超出"))
+            {
+                return Err(err);
             }
             return Err(format!(
                 "模组 {} 中未发现任何 `assets/<namespace>/blockstates/*.json` 方块定义（可能是纯客户端优化/前置库模组）",
@@ -483,12 +525,18 @@ impl ModRegistry {
                                                 let (nns, npp) = if np_tr.contains(':') {
                                                     normalize_res_loc(np_tr, &cpns)
                                                 } else {
-                                                    let mc =
-                                                        format!("{}:{}", cpns, np_tr.to_lowercase());
+                                                    let mc = format!(
+                                                        "{}:{}",
+                                                        cpns,
+                                                        np_tr.to_lowercase()
+                                                    );
                                                     if model_files.contains_key(&mc) {
                                                         (cpns.clone(), np_tr.to_lowercase())
                                                     } else {
-                                                        ("minecraft".to_string(), np_tr.to_lowercase())
+                                                        (
+                                                            "minecraft".to_string(),
+                                                            np_tr.to_lowercase(),
+                                                        )
                                                     }
                                                 };
                                                 if nns == "minecraft" {

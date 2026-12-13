@@ -61,7 +61,7 @@ impl PartRecord {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct WorldTcpState {
     world_uid: u64,
     parts: Vec<PartRecord>,
@@ -86,6 +86,14 @@ impl TcpPartLedger {
         Self {
             inner: Mutex::new(HashMap::new()),
             clock: AtomicU64::new(1),
+        }
+    }
+
+    pub fn clone_snapshot(&self) -> Self {
+        let cloned_map = self.inner.lock().clone();
+        Self {
+            inner: Mutex::new(cloned_map),
+            clock: AtomicU64::new(self.clock.load(Ordering::Relaxed)),
         }
     }
 

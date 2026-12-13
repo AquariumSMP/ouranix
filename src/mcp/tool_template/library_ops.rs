@@ -169,8 +169,9 @@ pub(super) async fn handle(
             let lib_arc = state.library.clone();
             let mods_arc = state.mods.clone();
             let imported = tokio::task::spawn_blocking(move || {
-                let mreg = mods_arc.read();
+                // Strict ascending lock order (CONTRIBUTING.md #3): Library (10) -> Mods (20)
                 let mut lib = lib_arc.write();
+                let mreg = mods_arc.read();
                 lib.import_from_path(&resolved_path, params, Some(&mreg))
             })
             .await

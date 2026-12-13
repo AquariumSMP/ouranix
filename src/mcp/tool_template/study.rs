@@ -20,8 +20,9 @@ pub(super) fn handle(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let installed = {
-                let m = state.mods.read();
+                // Strict ascending lock order (CONTRIBUTING.md #3): Library (10) -> Mods (20)
                 let mut lib = state.library.write();
+                let m = state.mods.read();
                 lib.install_starter_seeds(Some(&m), overwrite)?
             };
             let ids: Vec<String> = installed.iter().map(|a| a.id.clone()).collect();

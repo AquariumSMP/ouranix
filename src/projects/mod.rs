@@ -208,6 +208,33 @@ impl WorkflowEntry {
         }
     }
 
+    /// Build a pure in-memory ephemeral `WorkflowEntry` for isolated `dry_run` preview execution.
+    /// Has its own unsubscribed `tx_ws` channel and `dry_run_active = true` so live workflows,
+    /// live undo stacks, and concurrent Studio broadcasts are NEVER mutated or suppressed.
+    pub fn new_ephemeral_dry_run(source: &WorkflowEntry, snap_world: World) -> Self {
+        let init_rev = snap_world.revision;
+        let (tx_ws, _) = broadcast::channel(64);
+        Self {
+            id: source.id.clone(),
+            title: RwLock::new(source.title.read().clone()),
+            world: Arc::new(crate::lock_order::WorldRwLock::new(snap_world)),
+            tx_ws,
+            status: RwLock::new("idle".to_string()),
+            last_activity: RwLock::new(String::new()),
+            updated_at: RwLock::new(now_unix()),
+            saved_at: RwLock::new(None),
+            loaded: RwLock::new(true),
+            cached_chunks: RwLock::new(0),
+            cached_blocks: RwLock::new(0),
+            last_saved_rev: RwLock::new(init_rev),
+            last_autosave_rev: RwLock::new(init_rev),
+            last_access_seq: RwLock::new(1),
+            recipe_steps: RwLock::new(Vec::new()),
+            dry_run_active: std::sync::atomic::AtomicBool::new(true),
+            dry_run_lock: tokio::sync::Mutex::new(()),
+        }
+    }
+
     pub fn record_recipe_step(&self, step: crate::recipe::RecipeStep) {
         let mut g = self.recipe_steps.write();
         if g.len() < crate::recipe::MAX_RECORDED_RECIPE_STEPS {

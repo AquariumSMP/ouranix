@@ -69,19 +69,40 @@ pub fn inspect_schematic_header(
                 .and_then(|v| v.as_compound())
                 .map(vec3_from_compound)
                 .unwrap_or([0, 0, 0]);
-            let (ax, ay, az) = (sz[0].abs(), sz[1].abs(), sz[2].abs());
-            if ax == 0 || ay == 0 || az == 0 {
+            let ax64 = i64::from(sz[0]).abs();
+            let ay64 = i64::from(sz[1]).abs();
+            let az64 = i64::from(sz[2]).abs();
+            if ax64 == 0 || ay64 == 0 || az64 == 0 {
                 continue;
             }
-            let sx = pos[0] + if sz[0] < 0 { sz[0] + 1 } else { 0 };
-            let sy = pos[1] + if sz[1] < 0 { sz[1] + 1 } else { 0 };
-            let sz0 = pos[2] + if sz[2] < 0 { sz[2] + 1 } else { 0 };
+            if ax64 > 16_384 || ay64 > 16_384 || az64 > 16_384 {
+                return Err(format!(
+                    "Litematic region '{}' dimensions ({}x{}x{}) exceed safety limit of 16384 per axis",
+                    rname, ax64, ay64, az64
+                ));
+            }
+            let (ax, ay, az) = (ax64 as i32, ay64 as i32, az64 as i32);
+            let sx = pos[0].saturating_add(if sz[0] < 0 {
+                sz[0].saturating_add(1)
+            } else {
+                0
+            });
+            let sy = pos[1].saturating_add(if sz[1] < 0 {
+                sz[1].saturating_add(1)
+            } else {
+                0
+            });
+            let sz0 = pos[2].saturating_add(if sz[2] < 0 {
+                sz[2].saturating_add(1)
+            } else {
+                0
+            });
             g_min[0] = g_min[0].min(sx);
             g_min[1] = g_min[1].min(sy);
             g_min[2] = g_min[2].min(sz0);
-            g_max[0] = g_max[0].max(sx + ax - 1);
-            g_max[1] = g_max[1].max(sy + ay - 1);
-            g_max[2] = g_max[2].max(sz0 + az - 1);
+            g_max[0] = g_max[0].max(sx.saturating_add(ax - 1));
+            g_max[1] = g_max[1].max(sy.saturating_add(ay - 1));
+            g_max[2] = g_max[2].max(sz0.saturating_add(az - 1));
             rnames.push(rname.clone());
         }
         if rnames.is_empty() {
@@ -357,7 +378,10 @@ mod schematics;
 mod tests;
 mod transform;
 
-pub use anvil::import_world_or_schem;
+pub use anvil::{
+    StagedWorldImport, apply_staged_world_import, import_world_or_schem,
+    stage_import_world_or_schem,
+};
 use entities::*;
 use legacy::*;
 use nbt::*;

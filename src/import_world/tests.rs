@@ -1073,3 +1073,101 @@ fn test_subvoxel_copycat_mirror_flip_multiversion_1201_to_12111_matrix() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn test_malicious_oversized_litematic_and_sponge_nbt_rejected() {
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use std::io::Write;
+
+    let push_str = |buf: &mut Vec<u8>, s: &str| {
+        buf.extend_from_slice(&(s.len() as u16).to_be_bytes());
+        buf.extend_from_slice(s.as_bytes());
+    };
+    let push_tag = |buf: &mut Vec<u8>, tid: u8, name: &str| {
+        buf.push(tid);
+        push_str(buf, name);
+    };
+    let gzip = |raw: &[u8]| -> Vec<u8> {
+        let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+        enc.write_all(raw).unwrap();
+        enc.finish().unwrap()
+    };
+
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let mut world = World::new_with_auto_mc_jar(&assets, false);
+
+    // 1. Crafted Litematica with Size = [100_000, 100_000, 100_000] (10^15 voxels!)
+    let mut raw_lit = Vec::new();
+    push_tag(&mut raw_lit, 10, ""); // root Compound
+    push_tag(&mut raw_lit, 3, "Version");
+    raw_lit.extend_from_slice(&6i32.to_be_bytes());
+    push_tag(&mut raw_lit, 10, "Regions");
+    push_tag(&mut raw_lit, 10, "Bomb");
+    push_tag(&mut raw_lit, 10, "Position");
+    for ax in ["x", "y", "z"] {
+        push_tag(&mut raw_lit, 3, ax);
+        raw_lit.extend_from_slice(&0i32.to_be_bytes());
+    }
+    raw_lit.push(0); // end Position
+    push_tag(&mut raw_lit, 10, "Size");
+    for ax in ["x", "y", "z"] {
+        push_tag(&mut raw_lit, 3, ax);
+        raw_lit.extend_from_slice(&100_000i32.to_be_bytes());
+    }
+    raw_lit.push(0); // end Size
+    push_tag(&mut raw_lit, 9, "BlockStatePalette");
+    raw_lit.push(10); // list of Compounds
+    raw_lit.extend_from_slice(&1i32.to_be_bytes());
+    push_tag(&mut raw_lit, 8, "Name");
+    push_str(&mut raw_lit, "minecraft:stone");
+    raw_lit.push(0); // end palette entry 0
+    push_tag(&mut raw_lit, 12, "BlockStates");
+    raw_lit.extend_from_slice(&1i32.to_be_bytes());
+    raw_lit.extend_from_slice(&0i64.to_be_bytes());
+    raw_lit.push(0); // end Bomb
+    raw_lit.push(0); // end Regions
+    raw_lit.push(0); // end root
+
+    let lit_bytes = gzip(&raw_lit);
+    let lit_err = import_schematic_bytes(
+        &mut world,
+        &lit_bytes,
+        "bomb.litematic",
+        &ImportOptions::default(),
+    )
+    .expect_err("oversized Litematic must be rejected immediately");
+    assert!(
+        lit_err.contains("safety limit") || lit_err.contains("safety cap"),
+        "unexpected litematic error: {lit_err}"
+    );
+
+    // 2. Crafted Sponge .schem with Width=10000, Height=10000, Length=10000 (10^12 voxels!)
+    let mut raw_sc = Vec::new();
+    push_tag(&mut raw_sc, 10, "Schematic");
+    for k in ["Width", "Height", "Length"] {
+        push_tag(&mut raw_sc, 2, k);
+        raw_sc.extend_from_slice(&10_000i16.to_be_bytes());
+    }
+    push_tag(&mut raw_sc, 10, "Palette");
+    push_tag(&mut raw_sc, 3, "minecraft:stone");
+    raw_sc.extend_from_slice(&0i32.to_be_bytes());
+    raw_sc.push(0); // end Palette
+    push_tag(&mut raw_sc, 7, "BlockData");
+    raw_sc.extend_from_slice(&1i32.to_be_bytes());
+    raw_sc.push(0);
+    raw_sc.push(0); // end Schematic
+
+    let schem_bytes = gzip(&raw_sc);
+    let schem_err = import_schematic_bytes(
+        &mut world,
+        &schem_bytes,
+        "bomb.schem",
+        &ImportOptions::default(),
+    )
+    .expect_err("oversized Sponge .schem must be rejected BEFORE decode_varints");
+    assert!(
+        schem_err.contains("safety cap") || schem_err.contains("safety limit"),
+        "unexpected sponge schem error: {schem_err}"
+    );
+}

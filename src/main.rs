@@ -219,27 +219,9 @@ fn resolve_bind_host(host: Option<String>, allow_remote: bool) -> String {
     }
 }
 
-/// Generate a 128-bit hex one-time session token seeded from the OS CSPRNG via `RandomState`
-/// (which draws fresh OS entropy via `BCryptGenRandom` on Windows / `getrandom` on Unix per call).
+/// Generate a 128-bit cryptographically secure one-time session token via `ring::rand::SystemRandom`.
 fn generate_ephemeral_token() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id();
-    let mut out = String::with_capacity(32);
-    for round in 0u64..2 {
-        let mut h = RandomState::new().build_hasher();
-        h.write_u64(round);
-        h.write_u128(nanos);
-        h.write_u32(pid);
-        out.push_str(&format!("{:016x}", h.finish()));
-    }
-    out
+    server::csprng_hex(16)
 }
 
 #[tokio::main]

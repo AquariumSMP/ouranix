@@ -1,12 +1,28 @@
 use super::*;
 
-/// Import a Minecraft Java Anvil Save directory / .mca file OR any schematic (.litematic, .schem, .schematic, .nbt)!
-pub fn import_world_or_schem(
-    world: &mut World,
+/// Pre-read off-lock payload for `import_world_or_schem` so callers holding a `WorldRwLock`
+/// never execute synchronous disk I/O while holding the lock (`CONTRIBUTING.md` #3).
+pub enum StagedWorldImport {
+    Schematic {
+        source_path: String,
+        parsed: ParsedSchematicNbt,
+    },
+    Anvil {
+        source_path: String,
+        label: String,
+        clear_name: String,
+        region_mcas: Vec<Vec<u8>>,
+        entity_mcas: Vec<Vec<u8>>,
+    },
+}
+
+/// Phase 1 (OFF-LOCK): Read and validate schematic or Anvil `.mca` region/entity files from disk
+/// into memory without touching any `World` lock.
+pub fn stage_import_world_or_schem(
     src_path: &Path,
     opts: &ImportOptions,
-) -> Result<ImportWorldOutput, String> {
-    let t0 = Instant::now();
+) -> Result<StagedWorldImport, String> {
+    crate::lock_order::assert_no_world_lock_for_io("stage_import_world_or_schem");
     if !src_path.exists() {
         return Err(format!("Path does not exist: {}", src_path.display()));
     }
@@ -22,13 +38,13 @@ pub fn import_world_or_schem(
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("schematic");
-        let (mut rep, dirty, removed) = import_schematic_bytes(world, &raw_file, fname, opts)?;
-        rep.source = src_path.to_string_lossy().into_owned();
-        return Ok((rep, dirty, removed));
+        let parsed = parse_schematic_bytes_offlock(&raw_file, fname)?;
+        return Ok(StagedWorldImport::Schematic {
+            source_path: src_path.to_string_lossy().into_owned(),
+            parsed,
+        });
     }
 
-    // Mode B: Anvil Save Folder / Region Folder / Single .mca File
-    let mut removed_chunks = Vec::new();
     let label = format!(
         "导入 {}",
         src_path
@@ -36,15 +52,11 @@ pub fn import_world_or_schem(
             .and_then(|s| s.to_str())
             .unwrap_or("world")
     );
-    if opts.clear_first {
-        let name = src_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Imported_Realm")
-            .to_string();
-        removed_chunks = world.reset(name, -64, 1023);
-        world.imported_from_external_schematic = true;
-    }
+    let clear_name = src_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Imported_Realm")
+        .to_string();
 
     let mut mca_files: Vec<PathBuf> = Vec::new();
     let mut detected_overworld_root: Option<PathBuf> = None;
@@ -80,14 +92,8 @@ pub fn import_world_or_schem(
         ));
     }
 
-    world.begin_tx(&label, true);
-    let mut chunks_loaded = 0usize;
-    let mut tracker = PlacedTracker::new();
-    let mut block_entities_loaded = 0usize;
-    let mut unknown_block_entities_preserved = 0usize;
-    let mut dropped_block_entities: Vec<String> = Vec::new();
-    let [ox, oy, oz] = opts.offset;
-
+    let [ox, _oy, oz] = opts.offset;
+    let mut region_mcas: Vec<Vec<u8>> = Vec::new();
     for mca in &mca_files {
         if let (Some([cmin_x, cmax_x, cmin_z, cmax_z]), Some(stem)) =
             (opts.crop, mca.file_stem().and_then(|s| s.to_str()))
@@ -106,12 +112,94 @@ pub fn import_world_or_schem(
                 }
             }
         }
+        if let Ok(bytes) = fs::read(mca)
+            && bytes.len() >= 8192
+        {
+            region_mcas.push(bytes);
+        }
+    }
 
-        let bytes = match fs::read(mca) {
-            Ok(b) if b.len() >= 8192 => b,
-            _ => continue,
-        };
+    let ent_dir_opt = if let Some(ref ow) = detected_overworld_root {
+        let ed = ow.join("entities");
+        if ed.is_dir() { Some(ed) } else { None }
+    } else if src_path.is_dir() && src_path.join("entities").is_dir() {
+        Some(src_path.join("entities"))
+    } else if src_path.is_dir()
+        && src_path.file_name().and_then(|s| s.to_str()) == Some("region")
+        && src_path
+            .parent()
+            .is_some_and(|p| p.join("entities").is_dir())
+    {
+        src_path.parent().map(|p| p.join("entities"))
+    } else {
+        None
+    };
+    let mut entity_mcas: Vec<Vec<u8>> = Vec::new();
+    if let Some(ent_dir) = ent_dir_opt
+        && let Ok(rd) = fs::read_dir(&ent_dir)
+    {
+        for ent in rd.flatten() {
+            let ep = ent.path();
+            if ep.extension().and_then(|s| s.to_str()) != Some("mca") {
+                continue;
+            }
+            if let Ok(bytes) = fs::read(&ep)
+                && bytes.len() >= 8192
+            {
+                entity_mcas.push(bytes);
+            }
+        }
+    }
 
+    Ok(StagedWorldImport::Anvil {
+        source_path: src_path.to_string_lossy().into_owned(),
+        label,
+        clear_name,
+        region_mcas,
+        entity_mcas,
+    })
+}
+
+/// Phase 2 (IN-MEMORY ONLY): Apply a pre-staged schematic or Anvil import onto `world` with zero disk I/O.
+pub fn apply_staged_world_import(
+    world: &mut World,
+    staged: StagedWorldImport,
+    opts: &ImportOptions,
+) -> Result<ImportWorldOutput, String> {
+    let t0 = Instant::now();
+    let (source_path, label, clear_name, region_mcas, entity_mcas) = match staged {
+        StagedWorldImport::Schematic {
+            source_path,
+            parsed,
+        } => {
+            let (mut rep, dirty, removed) = apply_parsed_schematic(world, parsed, opts)?;
+            rep.source = source_path;
+            return Ok((rep, dirty, removed));
+        }
+        StagedWorldImport::Anvil {
+            source_path,
+            label,
+            clear_name,
+            region_mcas,
+            entity_mcas,
+        } => (source_path, label, clear_name, region_mcas, entity_mcas),
+    };
+
+    let mut removed_chunks = Vec::new();
+    if opts.clear_first {
+        removed_chunks = world.reset(clear_name, -64, 1023);
+        world.imported_from_external_schematic = true;
+    }
+
+    world.begin_tx(&label, true);
+    let mut chunks_loaded = 0usize;
+    let mut tracker = PlacedTracker::new();
+    let mut block_entities_loaded = 0usize;
+    let mut unknown_block_entities_preserved = 0usize;
+    let mut dropped_block_entities: Vec<String> = Vec::new();
+    let [ox, oy, oz] = opts.offset;
+
+    for bytes in &region_mcas {
         for slot in 0..1024usize {
             let hdr = slot * 4;
             let sector_off = ((bytes[hdr] as usize) << 16)
@@ -338,35 +426,10 @@ pub fn import_world_or_schem(
         }
     }
 
-    // Also import Display Entities from sibling `<save>/entities/r.*.mca` OR MC 26.1+ `<save>/dimensions/minecraft/overworld/entities/r.*.mca`!
-    let ent_dir_opt = if let Some(ref ow) = detected_overworld_root {
-        let ed = ow.join("entities");
-        if ed.is_dir() { Some(ed) } else { None }
-    } else if src_path.is_dir() && src_path.join("entities").is_dir() {
-        Some(src_path.join("entities"))
-    } else if src_path.is_dir()
-        && src_path.file_name().and_then(|s| s.to_str()) == Some("region")
-        && src_path
-            .parent()
-            .is_some_and(|p| p.join("entities").is_dir())
-    {
-        src_path.parent().map(|p| p.join("entities"))
-    } else {
-        None
-    };
+    // Also import Display Entities from pre-staged `<save>/entities/r.*.mca` buffers (zero disk I/O under World lock!)
     let mut vanilla_entities_loaded = 0usize;
-    if let Some(ent_dir) = ent_dir_opt
-        && let Ok(rd) = fs::read_dir(&ent_dir)
-    {
-        for ent in rd.flatten() {
-            let ep = ent.path();
-            if ep.extension().and_then(|s| s.to_str()) != Some("mca") {
-                continue;
-            }
-            let Ok(bytes) = fs::read(&ep) else { continue };
-            if bytes.len() < 8192 {
-                continue;
-            }
+    for bytes in &entity_mcas {
+        {
             for slot in 0..1024usize {
                 let hdr = slot * 4;
                 let sector_off = ((bytes[hdr] as usize) << 16)
@@ -478,12 +541,12 @@ pub fn import_world_or_schem(
         eprintln!(
             "[Ouranix IMPORT WARN] Dropped {} unidentifiable BlockEntity(s) from {}: {:?}",
             dropped_block_entities.len(),
-            src_path.display(),
+            source_path,
             dropped_block_entities
         );
     }
     let rep = ImportWorldReport {
-        source: src_path.to_string_lossy().into_owned(),
+        source: source_path.clone(),
         format: "anvil_mca".to_string(),
         chunks_loaded,
         blocks_placed: tracker.placed,
@@ -499,4 +562,16 @@ pub fn import_world_or_schem(
         dropped_block_entities,
     };
     Ok((rep, dirty, removed_chunks))
+}
+
+/// Import a Minecraft Java Anvil Save directory / .mca file OR any schematic (.litematic, .schem, .schematic, .nbt)!
+/// Note: callers holding a `WorldRwLock` must call `stage_import_world_or_schem` off-lock and then
+/// `apply_staged_world_import` under the lock.
+pub fn import_world_or_schem(
+    world: &mut World,
+    src_path: &Path,
+    opts: &ImportOptions,
+) -> Result<ImportWorldOutput, String> {
+    let staged = stage_import_world_or_schem(src_path, opts)?;
+    apply_staged_world_import(world, staged, opts)
 }

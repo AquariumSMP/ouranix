@@ -1369,6 +1369,7 @@ pub fn export_bom_file(
     format: &str,
     bounds: Option<[i32; 6]>,
 ) -> Result<(String, String, MaterialListReport), String> {
+    crate::lock_order::assert_no_world_lock_for_io("export_bom_file");
     fs::create_dir_all(exports_dir).map_err(|e| format!("创建导出目录失败: {}", e))?;
     let rep = compute_material_list(world, bounds);
     let stem = sanitize_stem(name);

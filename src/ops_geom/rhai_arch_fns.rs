@@ -12,7 +12,7 @@
 //! - Tapered & twisted architectural lofts (`loft_y`)
 //! - Exact 3D SDF & smooth boolean operators (`sd_box`, `sd_sphere`, `sd_cylinder`, `sd_torus`, `sd_capsule`, `smin`, `smax`)
 
-use super::rhai_sculpt::{MAX_SCRIPT_EST_BLOCKS, ScriptCmd, ScriptState};
+use super::rhai_sculpt::{ScriptCmd, ScriptState};
 use ouranix_io::codecs::transform_block_spec;
 use parking_lot::Mutex;
 use rhai::{Array, Dynamic, Engine};
@@ -43,11 +43,9 @@ fn dyn_i32(v: Dynamic) -> i32 {
 
 #[inline]
 fn push_set(g: &mut ScriptState, x: i32, y: i32, z: i32, blk: String) -> bool {
-    if g.est_blocks >= MAX_SCRIPT_EST_BLOCKS {
-        g.aborted = Some("Exceeded max 4M blocks budget in eval_sculpt".into());
+    if !g.check_and_add_blocks(1, "eval_sculpt") || !g.charge_native_work(1) {
         return false;
     }
-    g.est_blocks += 1;
     if g.overlay.len() <= 250_000 {
         g.overlay.insert((x, y, z), blk.clone());
     }
@@ -321,6 +319,9 @@ pub(super) fn register_arch_geometry_fns(engine: &mut Engine, state: Arc<Mutex<S
                     let cz = (w0 * pts[0].2 + w1 * pts[1].2 + w2 * pts[2].2 + w3 * pts[3].2).round()
                         as i32;
                     for ox in -ri..=ri {
+                        if !g.charge_native_work(((2 * ri + 1) * (2 * ri + 1)) as u64) {
+                            return;
+                        }
                         for oy in -ri..=ri {
                             for oz in -ri..=ri {
                                 if ((ox * ox + oy * oy + oz * oz) as f64) <= r2
@@ -347,6 +348,18 @@ pub(super) fn register_arch_geometry_fns(engine: &mut Engine, state: Arc<Mutex<S
             if poly.len() < 3 {
                 return;
             }
+            if poly.len() > 256 {
+                let mut g = st.lock();
+                g.abort_code = Some("RHAI_BLOCK_BUDGET");
+                g.aborted = Some(format!(
+                    "polygon_fill() vertex count {} exceeds safety cap of 256 vertices",
+                    poly.len()
+                ));
+                return;
+            }
+            if !poly.iter().all(|(px, pz)| px.is_finite() && pz.is_finite()) {
+                return;
+            }
             let yi = dyn_i32(y);
             let mut min_x = f64::INFINITY;
             let mut max_x = f64::NEG_INFINITY;
@@ -358,20 +371,30 @@ pub(super) fn register_arch_geometry_fns(engine: &mut Engine, state: Arc<Mutex<S
                 min_z = min_z.min(pz);
                 max_z = max_z.max(pz);
             }
-            let x0 = min_x.floor() as i32;
-            let x1 = max_x.ceil() as i32;
-            let z0 = min_z.floor() as i32;
-            let z1 = max_z.ceil() as i32;
-            if ((x1 - x0 + 1) as i64) * ((z1 - z0 + 1) as i64) > 250_000 {
+            let x0_i64 = min_x.floor() as i64;
+            let x1_i64 = max_x.ceil() as i64;
+            let z0_i64 = min_z.floor() as i64;
+            let z1_i64 = max_z.ceil() as i64;
+            let bw = x1_i64.saturating_sub(x0_i64).saturating_add(1);
+            let bd = z1_i64.saturating_sub(z0_i64).saturating_add(1);
+            if bw <= 0 || bd <= 0 || bw.checked_mul(bd).is_none_or(|area| area > 250_000) {
                 let mut g = st.lock();
+                g.abort_code = Some("RHAI_BLOCK_BUDGET");
                 g.aborted = Some("polygon_fill() bounding area exceeds 250,000 blocks".into());
                 return;
             }
+            let x0 = x0_i64 as i32;
+            let x1 = x1_i64 as i32;
+            let z0 = z0_i64 as i32;
+            let z1 = z1_i64 as i32;
             let mut g = st.lock();
             let n = poly.len();
             for z in z0..=z1 {
                 let zc = (z as f64) + 0.001;
                 for x in x0..=x1 {
+                    if !g.charge_native_work(n as u64) {
+                        return;
+                    }
                     let xc = (x as f64) + 0.001;
                     // Ray-casting point-in-polygon + boundary proximity check
                     let mut inside = false;
@@ -417,17 +440,24 @@ pub(super) fn register_arch_geometry_fns(engine: &mut Engine, state: Arc<Mutex<S
                         thickness: Option<f64>,
                         blk: &str| {
         let mut prof = parse_pairs_2d(profile);
-        if prof.len() < 2 {
+        if prof.len() < 2
+            || !cx.is_finite()
+            || !cz.is_finite()
+            || !prof.iter().all(|(y, r)| y.is_finite() && r.is_finite())
+        {
             return;
         }
         prof.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let y_min = prof[0].0.floor() as i32;
-        let y_max = prof[prof.len() - 1].0.ceil() as i32;
-        if (y_max - y_min) > 256 {
+        let y_min_i64 = prof[0].0.floor() as i64;
+        let y_max_i64 = prof[prof.len() - 1].0.ceil() as i64;
+        if y_max_i64.saturating_sub(y_min_i64) > 256 {
             let mut g = st.lock();
+            g.abort_code = Some("RHAI_BLOCK_BUDGET");
             g.aborted = Some("revolve() height exceeds 256 blocks".into());
             return;
         }
+        let y_min = y_min_i64 as i32;
+        let y_max = y_max_i64 as i32;
         let mut g = st.lock();
         for y in y_min..=y_max {
             let yf = y as f64;
@@ -455,6 +485,9 @@ pub(super) fn register_arch_geometry_fns(engine: &mut Engine, state: Arc<Mutex<S
                 .map(|th| (r - th.max(0.8)).max(0.0).powi(2))
                 .unwrap_or(0.0);
             for dx in -ri..=ri {
+                if !g.charge_native_work((2 * ri + 1) as u64) {
+                    return;
+                }
                 for dz in -ri..=ri {
                     let d2 = (dx * dx + dz * dz) as f64;
                     if d2 <= r2 && (thickness.is_none() || d2 >= ir2 || r <= 1.2) {
@@ -511,12 +544,17 @@ pub(super) fn register_arch_geometry_fns(engine: &mut Engine, state: Arc<Mutex<S
                   blk: &str| {
                 let mut g = st.lock();
                 let (cxf, czf) = (dyn_f64(cx), dyn_f64(cz));
-                let (ya, yb) = (dyn_i32(y0), dyn_i32(y1));
-                let (lo, hi) = (ya.min(yb), ya.max(yb));
-                if (hi - lo) > 256 {
+                if !(cxf.is_finite() && czf.is_finite()) {
+                    return;
+                }
+                let (ya, yb) = (dyn_i32(y0) as i64, dyn_i32(y1) as i64);
+                let (lo_i64, hi_i64) = (ya.min(yb), ya.max(yb));
+                if hi_i64.saturating_sub(lo_i64) > 256 {
+                    g.abort_code = Some("RHAI_BLOCK_BUDGET");
                     g.aborted = Some("loft_y() height exceeds 256 blocks".into());
                     return;
                 }
+                let (lo, hi) = (lo_i64 as i32, hi_i64 as i32);
                 let (rxa, rza) = (dyn_f64(rx0).clamp(0.5, 96.0), dyn_f64(rz0).clamp(0.5, 96.0));
                 let (rxb, rzb) = (dyn_f64(rx1).clamp(0.5, 96.0), dyn_f64(rz1).clamp(0.5, 96.0));
                 let twist_rad = dyn_f64(twist_deg).to_radians();
@@ -529,6 +567,9 @@ pub(super) fn register_arch_geometry_fns(engine: &mut Engine, state: Arc<Mutex<S
                     let (sa, ca) = ang.sin_cos();
                     let bound = rx.max(rz).ceil() as i32 + 1;
                     for dx in -bound..=bound {
+                        if !g.charge_native_work((2 * bound + 1) as u64) {
+                            return;
+                        }
                         for dz in -bound..=bound {
                             let lx = (dx as f64) * ca + (dz as f64) * sa;
                             let lz = -(dx as f64) * sa + (dz as f64) * ca;

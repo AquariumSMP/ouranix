@@ -241,10 +241,13 @@ pub(super) async fn api_export(
             .and_then(|b| b.get("backup"))
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
-        let res = {
-            let w = wf.world.read();
-            patch_world_mc_inplace(&w, &resolved_patch, ver_ov, backup)
-        };
+        let snap = wf.world.read().clone_for_studio(false);
+        let res = tokio::task::spawn_blocking(move || {
+            patch_world_mc_inplace(&snap, &resolved_patch, ver_ov, backup)
+        })
+        .await
+        .map_err(|e| std::io::Error::other(format!("In-place patch worker failed: {}", e)))
+        .and_then(|r| r);
         return match res {
             Ok(p) => Json(json!({ "ok": true, "world_id": wf.id, "patch": p })).into_response(),
             Err(e) => (
@@ -254,16 +257,15 @@ pub(super) async fn api_export(
                 .into_response(),
         };
     }
-    let res = {
-        let w = wf.world.read();
-        export_world_mc12111(
-            &w,
-            &st.exports_dir,
-            &st.assets_dir,
-            name_ov.as_deref(),
-            ver_ov,
-        )
-    };
+    let snap = wf.world.read().clone_for_studio(false);
+    let exp_dir = st.exports_dir.clone();
+    let assets_dir = st.assets_dir.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        export_world_mc12111(&snap, &exp_dir, &assets_dir, name_ov.as_deref(), ver_ov)
+    })
+    .await
+    .map_err(|e| std::io::Error::other(format!("World export worker failed: {}", e)))
+    .and_then(|r| r);
     match res {
         Ok(exp) => Json(json!({
             "ok": true,
@@ -318,10 +320,14 @@ pub(super) async fn api_export_schem(
             broadcast_workflow_dirty(&st, &wf, dirty, "自动校正原版与模组方块连接状态");
         }
     }
-    let res = {
-        let w = wf.world.read();
-        export_schem_v3(&w, bounds, &st.exports_dir, name_ov.as_deref(), ver_ov)
-    };
+    let snap = wf.world.read().clone_for_studio(false);
+    let exp_dir = st.exports_dir.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        export_schem_v3(&snap, bounds, &exp_dir, name_ov.as_deref(), ver_ov)
+    })
+    .await
+    .map_err(|e| format!("Schem export worker failed: {}", e))
+    .and_then(|r| r);
     match res {
         Ok(sc) => Json(json!({
             "ok": true,
@@ -393,17 +399,21 @@ pub(super) async fn api_export_litematic(
             broadcast_workflow_dirty(&st, &wf, dirty, "自动校正原版与模组方块连接状态");
         }
     }
-    let res = {
-        let w = wf.world.read();
+    let snap = wf.world.read().clone_for_studio(false);
+    let exp_dir = st.exports_dir.clone();
+    let res = tokio::task::spawn_blocking(move || {
         export_litematic_with_version(
-            &w,
+            &snap,
             bounds,
-            &st.exports_dir,
+            &exp_dir,
             name_ov.as_deref(),
             ver_ov,
             lit_ver_ov,
         )
-    };
+    })
+    .await
+    .map_err(|e| format!("Litematic export worker failed: {}", e))
+    .and_then(|r| r);
     match res {
         Ok(sc) => Json(json!({
             "ok": true,
@@ -432,10 +442,14 @@ pub(super) async fn api_export_schematic(
         .map(|s| s.to_string());
     let bounds = parse_bounds_opt(&body_v);
     let wf = st.workflows.get_or_create(wid, None);
-    let res = {
-        let w = wf.world.read();
-        export_legacy_schematic(&w, bounds, &st.exports_dir, name_ov.as_deref())
-    };
+    let snap = wf.world.read().clone_for_studio(false);
+    let exp_dir = st.exports_dir.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        export_legacy_schematic(&snap, bounds, &exp_dir, name_ov.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Schematic export worker failed: {}", e))
+    .and_then(|r| r);
     match res {
         Ok(sc) => Json(json!({
             "ok": true,
@@ -1058,13 +1072,24 @@ pub(super) async fn api_export_bom(
         .unwrap_or("md");
     let bounds = parse_bounds_opt(&body_v);
     let wf = st.workflows.get_or_create(wid, None);
-    let w = wf.world.read();
-    let name = body_v
-        .get("name")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| w.name.clone());
-    match crate::export_glb::export_bom_file(&w, &st.exports_dir, &name, format, bounds) {
+    let (snap, name) = {
+        let w = wf.world.read();
+        let n = body_v
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| w.name.clone());
+        (w.clone_for_studio(false), n)
+    };
+    let exp_dir = st.exports_dir.clone();
+    let fmt_owned = format.to_string();
+    let bom_res = tokio::task::spawn_blocking(move || {
+        crate::export_glb::export_bom_file(&snap, &exp_dir, &name, &fmt_owned, bounds)
+    })
+    .await
+    .map_err(|e| format!("BOM export worker failed: {}", e))
+    .and_then(|r| r);
+    match bom_res {
         Ok((path, filename, rep)) => Json(json!({
             "ok": true,
             "path": path,

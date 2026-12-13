@@ -437,20 +437,10 @@ pub fn attach_op_metadata(
     }
 }
 
-struct DryRunFlagGuard {
-    wf: Arc<WorkflowEntry>,
-}
-
-impl Drop for DryRunFlagGuard {
-    fn drop(&mut self) {
-        self.wf.dry_run_active.store(false, Ordering::Release);
-    }
-}
-
-/// Execute a `WorldTx` tool in full `dry_run` preview mode: checks region locks + executes inside
-/// the world's transaction log while suppressing Studio broadcasts, extracts exact `would_write_blocks`,
-/// `bounds`, and `materials_delta`, then rolls back ALL voxel/metadata changes so the world stays
-/// bit-for-bit unchanged and `op_id` is never consumed.
+/// Execute a `WorldTx` tool in full `dry_run` preview mode on an **isolated snapshot clone** of the
+/// target workflow: checks region locks + executes against the ephemeral snapshot (zero live-world
+/// mutation, zero live undo rollback, zero swallowed broadcasts for concurrent MCP/HTTP/Pure-TCP edits!),
+/// extracts exact `would_write_blocks`, `bounds`, and `materials_delta`, and discards the ephemeral clone.
 pub async fn run_world_tx_dry_run(
     state: Arc<AppState>,
     wf: Arc<WorkflowEntry>,
@@ -458,66 +448,22 @@ pub async fn run_world_tx_dry_run(
     args: &Value,
     query_world: Option<&str>,
 ) -> Result<Value, String> {
-    // Serialize dry-run rollback window on this workflow so concurrent real edits cannot interleave.
+    // Limit simultaneous dry-run snapshot clones on the same workflow to 1 at a time (caps RAM),
+    // while NEVER blocking, mutating, or rolling back concurrent real MCP / HTTP / Pure-TCP writes!
     let _dry_mutex = wf.dry_run_lock.lock().await;
-    wf.dry_run_active.store(true, Ordering::Release);
-    let _flag_guard = DryRunFlagGuard { wf: wf.clone() };
 
-    // 1. Pre-check region locks before executing so agent conflicts are surfaced immediately
-    {
+    // 1. Pre-check region locks and take a consistent read-only snapshot of the live world,
+    //    then immediately drop `wf.world.read()` so live writes proceed uninterrupted.
+    let (rev_before, non_air_before, snap_world) = {
         let w = wf.world.read();
         super::protocol::check_agent_region_for_args(&w, args)?;
-    }
-
-    // 2. Snapshot lightweight world metadata AND isolate undo/redo stacks before executing so a
-    //    large dry-run preview (or an already-full undo_stack at max_undo_depth) can NEVER evict
-    //    pre-existing user undo history or skip rollback!
-    let (
-        rev_before,
-        saved_undo_stack,
-        redo_before,
-        parts_before,
-        arch_bounds_before,
-        last_tx_bounds_before,
-        last_tx_blocks_before,
-        last_tx_restore_before,
-        last_diff_before,
-        last_diff_rev_before,
-        intent_before,
-        refspec_before,
-        non_air_before,
-    ) = {
-        let mut w = wf.world.write();
-        let saved_undo = std::mem::take(&mut w.undo_stack);
-        let saved_redo = std::mem::take(&mut w.redo_stack);
-        (
-            w.revision,
-            saved_undo,
-            saved_redo,
-            w.parts.clone(),
-            w.arch_edit_bounds,
-            w.last_tx_bounds,
-            w.last_tx_blocks,
-            w.last_tx_restore_deltas.clone(),
-            w.last_diff_summary().cloned(),
-            w.revision,
-            w.intent_ledger.clone(),
-            w.refspec.clone(),
-            w.info().non_air_blocks,
-        )
+        (w.revision, w.info().non_air_blocks, w.clone_for_dry_run())
     };
+    let (dry_state, dry_wf) = state.clone_for_isolated_dry_run(&wf, snap_world);
 
-    // 3. Execute tool cleanly (strip `dry_run` from forwarded args so inner op executes its normal write path,
-    //    EXCEPT `ouranix_fix` which already implements its own non-mutating native `dry_run` preview!)
+    // 2. Native non-mutating preview for `ouranix_fix` runs cleanly on the isolated clone too.
     if tool == "ouranix_fix" {
-        // Restore isolated undo/redo stacks immediately because native `ouranix_fix(dry_run=true)`
-        // does not mutate world blocks or push transactions.
-        {
-            let mut w = wf.world.write();
-            w.undo_stack = saved_undo_stack;
-            w.redo_stack = redo_before;
-        }
-        let mut inner_res = super::execute_tool_inner(state, tool, args, query_world).await?;
+        let mut inner_res = super::execute_tool_inner(dry_state, tool, args, query_world).await?;
         if let Some(content) = inner_res.get_mut("content").and_then(|v| v.as_array_mut())
             && let Some(first) = content.first_mut()
             && let Some(raw_txt) = first.get("text").and_then(|v| v.as_str())
@@ -541,14 +487,11 @@ pub async fn run_world_tx_dry_run(
         obj.remove("expected_revision");
     }
 
-    let exec_res = super::execute_tool_inner(state, tool, &clean_args, query_world).await;
+    let exec_res = super::execute_tool_inner(dry_state, tool, &clean_args, query_world).await;
 
-    // 4. Compute exact diff metrics AND unconditionally roll back all world state!
+    // 3. Extract exact diff metrics strictly from the isolated ephemeral snapshot (live `wf.world` untouched!)
     let (would_write_blocks, bounds, materials_delta, net_block_delta) = {
-        let mut w = wf.world.write();
-        if w.has_active_tx() {
-            let _ = w.rollback_active_tx();
-        }
+        let w = dry_wf.world.read();
         let non_air_after = w.info().non_air_blocks;
         let diff_opt = w.diff_summary_for_rev(rev_before);
         let (written, bbox, mat_deltas) = if let Some(d) = diff_opt {
@@ -563,23 +506,6 @@ pub async fn run_world_tx_dry_run(
         } else {
             (w.last_tx_blocks, w.last_tx_bounds, Vec::new())
         };
-
-        // Roll back ALL transactions committed during this dry-run (even when the pre-existing
-        // undo_stack was full or the previewed edit was massive!)
-        while w.undo().is_some() {}
-        // Restore pre-existing undo/redo stacks & every metadata field bit-for-bit
-        w.undo_stack = saved_undo_stack;
-        w.revision = rev_before;
-        w.redo_stack = redo_before;
-        w.parts = parts_before;
-        w.arch_edit_bounds = arch_bounds_before;
-        w.last_tx_bounds = last_tx_bounds_before;
-        w.last_tx_blocks = last_tx_blocks_before;
-        w.last_tx_restore_deltas = last_tx_restore_before;
-        w.restore_last_diff_summary(last_diff_before, last_diff_rev_before);
-        w.intent_ledger = intent_before;
-        w.refspec = refspec_before;
-
         (
             written,
             bbox,
@@ -588,7 +514,7 @@ pub async fn run_world_tx_dry_run(
         )
     };
 
-    // Propagate any validation/execution error cleanly (world is already restored!)
+    // Propagate any validation/execution error cleanly (ephemeral clone drops automatically!)
     exec_res?;
 
     let preview = json!({
@@ -1039,6 +965,101 @@ mod tests {
             assert_eq!(w.palette.vis(w.get_id(20, 64, 20)).base_name, "gold_block");
             assert_eq!(w.get_id(22, 66, 22), 0);
         }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn test_dry_run_isolation_preserves_concurrent_real_writes_and_broadcasts() {
+        let (st, tmp) = make_test_app_state("dryrun_concurrent_live");
+        let wf = st.workflows.get_or_create(Some("dry_iso_w"), None);
+        let mut ws_rx = wf.tx_ws.subscribe();
+
+        // Seed baseline block
+        {
+            let mut w = wf.world.write();
+            w.begin_tx("seed_base", false);
+            let stone = w.palette.get_or_insert("stone");
+            w.set_id(0, 64, 0, stone);
+            let _ = w.commit_tx();
+        }
+        let rev_seed = wf.world.read().revision;
+
+        // Run a large dry-run preview concurrently with a real live write on the SAME workflow
+        let st_dry = st.clone();
+        let st_live = st.clone();
+        let dry_fut = handle_mcp_payload_with_profile(
+            st_dry,
+            json!({"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"ouranix_fill_box","arguments":{
+                "world_id":"dry_iso_w",
+                "x0":0,"y0":65,"z0":0,"x1":15,"y1":72,"z1":15,"block":"obsidian",
+                "dry_run":true
+            }}}),
+            None,
+            McpProfile::Full,
+        );
+        let live_fut = handle_mcp_payload_with_profile(
+            st_live,
+            json!({"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"ouranix_fill_box","arguments":{
+                "world_id":"dry_iso_w",
+                "x0":40,"y0":64,"z0":40,"x1":41,"y1":64,"z1":41,"block":"emerald_block",
+                "label":"concurrent_real_write"
+            }}}),
+            None,
+            McpProfile::Full,
+        );
+        let (dry_res, live_res) = tokio::join!(dry_fut, live_fut);
+        let dry_json = dry_res.expect("dry_run response");
+        let live_json = live_res.expect("live write response");
+        assert!(dry_json["result"].get("isError").is_none());
+        assert!(live_json["result"].get("isError").is_none());
+
+        // Live workflow MUST NEVER have dry_run_active set, MUST retain the concurrent real write,
+        // MUST NOT contain any dry_run obsidian blocks, and MUST have delivered Studio WS broadcast!
+        assert!(!wf.dry_run_active.load(Ordering::Acquire));
+        {
+            let w = wf.world.read();
+            assert_eq!(w.revision, rev_seed + 1);
+            assert_eq!(
+                w.palette.vis(w.get_id(40, 64, 40)).base_name,
+                "emerald_block",
+                "Concurrent real write must NEVER be rolled back by dry_run!"
+            );
+            assert_eq!(
+                w.get_id(5, 68, 5),
+                0,
+                "Isolated dry_run obsidian must NEVER leak into live world!"
+            );
+        }
+        assert!(
+            ws_rx.try_recv().is_ok(),
+            "Concurrent real write's Studio WS broadcast must NOT be swallowed by dry_run!"
+        );
+
+        // Also verify lock-order & off-lock export/tree-search paths never trigger RankedRwLock or IO panics
+        let list_res = handle_mcp_payload_with_profile(
+            st.clone(),
+            json!({"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"ouranix_list_mod_blocks","arguments":{
+                "world_id":"dry_iso_w","scope":"vanilla","query":"stone","limit":5
+            }}}),
+            None,
+            McpProfile::Full,
+        )
+        .await
+        .expect("list_mod_blocks tree engine must obey Library -> Mods -> World lock order");
+        assert!(list_res["result"].get("isError").is_none());
+
+        let exp_res = handle_mcp_payload_with_profile(
+            st.clone(),
+            json!({"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"ouranix_export_litematic","arguments":{
+                "world_id":"dry_iso_w","name":"offlock_test"
+            }}}),
+            None,
+            McpProfile::Full,
+        )
+        .await
+        .expect("off-lock litematic export must succeed without holding World lock during disk I/O");
+        assert!(exp_res["result"].get("isError").is_none());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -41,7 +41,7 @@ pub fn pack_litematica_block_states(indices: &[u32], palette_len: usize) -> (usi
 }
 
 pub fn decode_varints(data: &[u8], expected: usize) -> Vec<u32> {
-    let mut out = Vec::with_capacity(expected.min(4_000_000));
+    let mut out = Vec::with_capacity(expected.min(data.len()).min(4_000_000));
     let mut i = 0usize;
     while i < data.len() && out.len() < expected {
         let mut val: u32 = 0;

@@ -1153,7 +1153,9 @@ fn test_utf8_bom_mod_lamp_composite_parent_stateful_full_cube_and_uv_alpha() {
     assert_eq!(world.palette.vis(cl_id).shape, BlockShape::FullCube);
 
     // 3) Stateful full-cube illuminant blocks switch tiles & emissive by `on=true/false` and default properly for `*_on`!
-    let inv_default = world.palette.get_or_insert("lumix:illuminant_orange_block_on");
+    let inv_default = world
+        .palette
+        .get_or_insert("lumix:illuminant_orange_block_on");
     let inv_off = world
         .palette
         .get_or_insert("lumix:illuminant_orange_block_on[on=false]");
@@ -1173,10 +1175,16 @@ fn test_utf8_bom_mod_lamp_composite_parent_stateful_full_cube_and_uv_alpha() {
     assert_ne!(inv_def_vis.side_tile, inv_off_vis.side_tile);
     let lit_px = world.palette.sample_tile(inv_def_vis.side_tile, 0.5, 0.5);
     let off_px = world.palette.sample_tile(inv_off_vis.side_tile, 0.5, 0.5);
-    assert!(lit_px[0] > 180 && off_px[0] < 90, "lit={lit_px:?} off={off_px:?}");
+    assert!(
+        lit_px[0] > 180 && off_px[0] < 90,
+        "lit={lit_px:?} off={off_px:?}"
+    );
 
     // 4) forge:composite lightbulb resolves thumbnail texture from child parent AND bakes all 3 boxes (translucent glow)
-    let lb_entry = reg.blocks.get("lumix:lightbulb").expect("lightbulb registered");
+    let lb_entry = reg
+        .blocks
+        .get("lumix:lightbulb")
+        .expect("lightbulb registered");
     assert_eq!(
         reg.atlas_diagnostics().fallback_block_count,
         0,
@@ -1185,9 +1193,15 @@ fn test_utf8_bom_mod_lamp_composite_parent_stateful_full_cube_and_uv_alpha() {
     );
     let lb_id = world.palette.get_or_insert("lumix:lightbulb[facing=down]");
     let lb_vis = world.palette.vis(lb_id);
-    let lb_bm = lb_vis.baked_model.as_ref().expect("lightbulb must bake 3 boxes");
+    let lb_bm = lb_vis
+        .baked_model
+        .as_ref()
+        .expect("lightbulb must bake 3 boxes");
     assert_eq!(lb_bm.boxes.len(), 3);
-    assert!(lb_vis.transparent, "lightbulb glow halo UV uses alpha=128 -> translucent");
+    assert!(
+        lb_vis.transparent,
+        "lightbulb glow halo UV uses alpha=128 -> translucent"
+    );
     assert_ne!(lb_entry.side_tile, 0);
     // Per-face translucency splits opaque socket+core from translucent outer halo cleanly!
     let translucent_boxes = lb_bm
@@ -1200,8 +1214,14 @@ fn test_utf8_bom_mod_lamp_composite_parent_stateful_full_cube_and_uv_alpha() {
         .iter()
         .filter(|b| b.faces.iter().any(|f| f.present && !f.translucent))
         .count();
-    assert_eq!(translucent_boxes, 1, "only outer glow halo box should be translucent");
-    assert_eq!(opaque_boxes, 2, "socket and inner core boxes must remain opaque");
+    assert_eq!(
+        translucent_boxes, 1,
+        "only outer glow halo box should be translucent"
+    );
+    assert_eq!(
+        opaque_boxes, 2,
+        "socket and inner core boxes must remain opaque"
+    );
 
     // Verify chunk mesher puts socket+core into opaque pass AND halo into trans pass
     world.set_id(4, 5, 4, lb_id);
@@ -1256,5 +1276,46 @@ fn test_utf8_bom_mod_lamp_composite_parent_stateful_full_cube_and_uv_alpha() {
         "light_gray_table must NOT be falsely marked emissive by 'light' substring"
     );
 
+    let _ = std::fs::remove_dir_all(&tmp_mods);
+}
+
+#[test]
+fn test_jar_in_jar_depth_cap_blocks_infinite_nesting() {
+    use std::io::Write;
+    let assets_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let tmp_mods =
+        std::env::temp_dir().join(format!("ouranix_test_jij_depth_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_mods);
+    std::fs::create_dir_all(&tmp_mods).unwrap();
+    let mut reg =
+        crate::mods::ModRegistry::init_with_auto_mc_jar(assets_dir, tmp_mods.clone(), false);
+
+    // Build a 5-level nested Jar-in-Jar chain exceeding MAX_NESTED_JAR_DEPTH (3)
+    let make_zip = |entry_name: &str, payload: &[u8]| -> Vec<u8> {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opt = zip::write::SimpleFileOptions::default();
+            zw.start_file(entry_name, opt).unwrap();
+            zw.write_all(payload).unwrap();
+            zw.finish().unwrap();
+        }
+        buf.into_inner()
+    };
+    let mut jar = make_zip(
+        "assets/deepmod/blockstates/leaf.json",
+        br#"{"variants":{"":{"model":"deepmod:block/leaf"}}}"#,
+    );
+    for lvl in (0..5).rev() {
+        jar = make_zip(&format!("META-INF/jars/nested_{lvl}.jar"), &jar);
+    }
+
+    let err = reg
+        .import_jar_bytes(&jar, "nested_bomb.jar")
+        .expect_err("5-level nested Jar-in-Jar must be rejected by MAX_NESTED_JAR_DEPTH");
+    assert!(
+        err.contains("未发现") || err.contains("层级") || err.contains("上限"),
+        "unexpected Jar-in-Jar rejection error: {err}"
+    );
     let _ = std::fs::remove_dir_all(&tmp_mods);
 }

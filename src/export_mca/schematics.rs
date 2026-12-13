@@ -31,6 +31,7 @@ pub fn export_schem_v3(
     name_override: Option<&str>,
     ver_override: Option<McVersion>,
 ) -> Result<SchemExportResult, String> {
+    crate::lock_order::assert_no_world_lock_for_io("export_schem_v3");
     let t0 = Instant::now();
     let ver = ver_override.unwrap_or(world.mc_version);
     let [x0, y0, z0, x1, y1, z1] = resolve_export_bounds(world, bounds_opt)?;
@@ -363,6 +364,7 @@ pub fn export_litematic_with_version(
     ver_override: Option<McVersion>,
     litematic_ver_override: Option<i32>,
 ) -> Result<SchemExportResult, String> {
+    crate::lock_order::assert_no_world_lock_for_io("export_litematic_with_version");
     let t0 = Instant::now();
     let ver = ver_override.unwrap_or(world.mc_version);
     let lit_ver = match litematic_ver_override {
@@ -836,6 +838,7 @@ pub fn export_legacy_schematic(
     exports_dir: &Path,
     name_override: Option<&str>,
 ) -> Result<SchemExportResult, String> {
+    crate::lock_order::assert_no_world_lock_for_io("export_legacy_schematic");
     let t0 = Instant::now();
     let [x0, y0, z0, x1, y1, z1] = resolve_export_bounds(world, bounds_opt)?;
     let sw = x1 - x0 + 1;

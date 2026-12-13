@@ -506,10 +506,9 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                 let no_shadow_bit: u16 =
                                     if !baked.casts_shadow { 32u16 } else { 0u16 };
                                 let split_by_face_alpha = vis.transparent
-                                    && baked
-                                        .boxes
-                                        .iter()
-                                        .any(|b| b.faces.iter().any(|f| f.present && f.translucent));
+                                    && baked.boxes.iter().any(|b| {
+                                        b.faces.iter().any(|f| f.present && f.translucent)
+                                    });
                                 for b in &baked.boxes {
                                     for fidx in 0..6usize {
                                         let bf = b.faces[fidx];
@@ -807,473 +806,57 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                     &mut opaque
                                 };
                                 if let BlockShape::Fluid { is_lava, .. } = vis.shape {
-                                let sample_nb = |dx: i32, dy: i32, dz: i32| -> (bool, bool, u8) {
-                                    let nid = get_local(lxi + dx, wy + dy, lzi + dz);
-                                    if nid == 0 {
-                                        return (false, false, 0);
-                                    }
-                                    let nv = world.palette.vis(nid);
-                                    match nv.shape {
-                                        BlockShape::Fluid {
-                                            level: nl,
-                                            is_lava: nlava,
-                                        } if nlava == is_lava => (true, false, nl),
-                                        _ if !is_lava && nv.is_waterlogged => (true, false, 0),
-                                        _ => (false, nv.is_full_cube, 0),
-                                    }
-                                };
-                                let [h00, h10, h11, h01] = fluid_corner_heights(sample_nb);
-                                let is_sloped = (h00 - h10).abs() > 0.01
-                                    || (h10 - h11).abs() > 0.01
-                                    || (h11 - h01).abs() > 0.01;
-                                let top_tile = if is_sloped {
-                                    vis.side_tile
-                                } else {
-                                    vis.top_tile
-                                };
-                                let same_up = sample_nb(0, 1, 0).0;
-                                let same_dn = sample_nb(0, -1, 0).0;
-                                let same_xp = sample_nb(1, 0, 0).0;
-                                let same_xn = sample_nb(-1, 0, 0).0;
-                                let same_zp = sample_nb(0, 0, 1).0;
-                                let same_zn = sample_nb(0, 0, -1).0;
-
-                                let tk = block_tint_kind(&vis.base_name, 0);
-                                let tint_id = if tk != 0 {
-                                    biome_tint_code(
-                                        world.biome_name(col.get_biome_local(lx, lz)),
-                                        tk,
-                                    )
-                                } else {
-                                    0
-                                };
-                                let v_flag = 1u16 | (((tint_id & 7) as u16) << 1);
-
-                                let mut push_fv =
-                                    |c: [f32; 3],
-                                     luv: [f32; 2],
-                                     tile: u16,
-                                     shade: f32,
-                                     nrm_id: u8| {
-                                        let xq = ((lx as f32 + c[0] + OCH2_PAD as f32) * 32.0)
-                                            .round()
-                                            .clamp(0.0, 65535.0)
-                                            as u16;
-                                        let yq =
-                                            ((y_blk_off + c[1]) * 32.0).round().clamp(0.0, 65535.0)
-                                                as u16;
-                                        let zq = ((lz as f32 + c[2] + OCH2_PAD as f32) * 32.0)
-                                            .round()
-                                            .clamp(0.0, 65535.0)
-                                            as u16;
-                                        let uq = (luv[0].clamp(0.0, 1.0) * 16.0).round() as u16;
-                                        let vq = (luv[1].clamp(0.0, 1.0) * 16.0).round() as u16;
-                                        let meta = pack_meta(
-                                            if vis.emissive { 1.18 } else { shade },
-                                            nrm_id,
-                                            vis.is_water,
-                                            vis.emissive,
-                                        );
-                                        push_vert16(
-                                            dst,
-                                            [xq, yq, zq],
-                                            [uq, vq],
-                                            tile,
-                                            meta,
-                                            v_flag,
-                                        );
-                                    };
-
-                                // 1. Sloped 4-corner top liquid surface (skipped only when same fluid directly above)
-                                if !same_up {
-                                    let tc = [
-                                        [0.0, h01, 1.0],
-                                        [1.0, h11, 1.0],
-                                        [1.0, h10, 0.0],
-                                        [0.0, h00, 0.0],
-                                    ];
-                                    let tu = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
-                                    if (h01 - h10).abs() <= (h11 - h00).abs() {
-                                        for &i in &[0, 1, 2, 0, 2, 3] {
-                                            push_fv(tc[i], tu[i], top_tile, 1.00, 0);
-                                        }
-                                        if vis.transparent {
-                                            for &i in &[0, 2, 1, 0, 3, 2] {
-                                                push_fv(tc[i], tu[i], top_tile, 0.85, 1);
+                                    let sample_nb =
+                                        |dx: i32, dy: i32, dz: i32| -> (bool, bool, u8) {
+                                            let nid = get_local(lxi + dx, wy + dy, lzi + dz);
+                                            if nid == 0 {
+                                                return (false, false, 0);
                                             }
-                                        }
+                                            let nv = world.palette.vis(nid);
+                                            match nv.shape {
+                                                BlockShape::Fluid {
+                                                    level: nl,
+                                                    is_lava: nlava,
+                                                } if nlava == is_lava => (true, false, nl),
+                                                _ if !is_lava && nv.is_waterlogged => {
+                                                    (true, false, 0)
+                                                }
+                                                _ => (false, nv.is_full_cube, 0),
+                                            }
+                                        };
+                                    let [h00, h10, h11, h01] = fluid_corner_heights(sample_nb);
+                                    let is_sloped = (h00 - h10).abs() > 0.01
+                                        || (h10 - h11).abs() > 0.01
+                                        || (h11 - h01).abs() > 0.01;
+                                    let top_tile = if is_sloped {
+                                        vis.side_tile
                                     } else {
-                                        for &i in &[0, 1, 3, 1, 2, 3] {
-                                            push_fv(tc[i], tu[i], top_tile, 1.00, 0);
-                                        }
-                                        if vis.transparent {
-                                            for &i in &[0, 3, 1, 1, 3, 2] {
-                                                push_fv(tc[i], tu[i], top_tile, 0.85, 1);
-                                            }
-                                        }
-                                    }
-                                }
+                                        vis.top_tile
+                                    };
+                                    let same_up = sample_nb(0, 1, 0).0;
+                                    let same_dn = sample_nb(0, -1, 0).0;
+                                    let same_xp = sample_nb(1, 0, 0).0;
+                                    let same_xn = sample_nb(-1, 0, 0).0;
+                                    let same_zp = sample_nb(0, 0, 1).0;
+                                    let same_zn = sample_nb(0, 0, -1).0;
 
-                                // 2. Bottom liquid face
-                                if !same_dn && !occ_yn {
-                                    let bc = [
-                                        [0.0, 0.0, 0.0],
-                                        [1.0, 0.0, 0.0],
-                                        [1.0, 0.0, 1.0],
-                                        [0.0, 0.0, 1.0],
-                                    ];
-                                    let bu = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-                                    for &i in &[0, 1, 2, 0, 2, 3] {
-                                        push_fv(bc[i], bu[i], vis.bottom_tile, 0.58, 1);
-                                    }
-                                }
+                                    let tk = block_tint_kind(&vis.base_name, 0);
+                                    let tint_id = if tk != 0 {
+                                        biome_tint_code(
+                                            world.biome_name(col.get_biome_local(lx, lz)),
+                                            tk,
+                                        )
+                                    } else {
+                                        0
+                                    };
+                                    let v_flag = 1u16 | (((tint_id & 7) as u16) << 1);
 
-                                // 3. Tapered side walls matching exact edge corner heights (h_a, h_b -> 0.0)
-                                type FluidSideDef = (bool, u8, f32, [[f32; 3]; 4], [[f32; 2]; 4]);
-                                let side_defs: [FluidSideDef; 4] = [
-                                    (
-                                        same_xp || occ_xp,
-                                        2,
-                                        0.86,
-                                        [
-                                            [1.0, 0.0, 1.0],
-                                            [1.0, 0.0, 0.0],
-                                            [1.0, h10, 0.0],
-                                            [1.0, h11, 1.0],
-                                        ],
-                                        [
-                                            [0.0, 1.0],
-                                            [1.0, 1.0],
-                                            [1.0, 1.0 - h10],
-                                            [0.0, 1.0 - h11],
-                                        ],
-                                    ),
-                                    (
-                                        same_xn || occ_xn,
-                                        3,
-                                        0.80,
-                                        [
-                                            [0.0, 0.0, 0.0],
-                                            [0.0, 0.0, 1.0],
-                                            [0.0, h01, 1.0],
-                                            [0.0, h00, 0.0],
-                                        ],
-                                        [
-                                            [0.0, 1.0],
-                                            [1.0, 1.0],
-                                            [1.0, 1.0 - h01],
-                                            [0.0, 1.0 - h00],
-                                        ],
-                                    ),
-                                    (
-                                        same_zp || occ_zp,
-                                        4,
-                                        0.90,
-                                        [
-                                            [0.0, 0.0, 1.0],
-                                            [1.0, 0.0, 1.0],
-                                            [1.0, h11, 1.0],
-                                            [0.0, h01, 1.0],
-                                        ],
-                                        [
-                                            [0.0, 1.0],
-                                            [1.0, 1.0],
-                                            [1.0, 1.0 - h11],
-                                            [0.0, 1.0 - h01],
-                                        ],
-                                    ),
-                                    (
-                                        same_zn || occ_zn,
-                                        5,
-                                        0.74,
-                                        [
-                                            [1.0, 0.0, 0.0],
-                                            [0.0, 0.0, 0.0],
-                                            [0.0, h00, 0.0],
-                                            [1.0, h10, 0.0],
-                                        ],
-                                        [
-                                            [0.0, 1.0],
-                                            [1.0, 1.0],
-                                            [1.0, 1.0 - h00],
-                                            [0.0, 1.0 - h10],
-                                        ],
-                                    ),
-                                ];
-                                for (culled, nrm_id, shade, sc, su) in side_defs {
-                                    if culled {
-                                        continue;
-                                    }
-                                    for &i in &[0, 1, 2, 0, 2, 3] {
-                                        push_fv(sc[i], su[i], vis.side_tile, shade, nrm_id);
-                                    }
-                                }
-                            } else if vis.shape == BlockShape::CrossPlant {
-                                // Authentic Mojang ±45° crossed diagonal 2D planes for flowers, grass, ferns, bushes, saplings, crops!
-                                // Uses full [0..1, 0..1] UV (never cropped thick boxes), double-sided for 360° visibility, crisp alpha-cutout!
-                                let tile = vis.side_tile;
-                                let tk = block_tint_kind(&vis.base_name, 1);
-                                let tint_id = if tk != 0 {
-                                    biome_tint_code(
-                                        world.biome_name(col.get_biome_local(lx, lz)),
-                                        tk,
-                                    )
-                                } else {
-                                    0
-                                };
-                                let v_flag = 1u16 | (((tint_id & 7) as u16) << 1) | 32u16;
-                                let shade = if vis.emissive { 1.18 } else { 0.94 };
-                                let meta = pack_meta(shade, 0, false, vis.emissive);
-                                let mut push_cv = |c: [f32; 3], uv: [f32; 2]| {
-                                    let xq = ((lx as f32 + c[0] + OCH2_PAD as f32) * 32.0)
-                                        .round()
-                                        .clamp(0.0, 65535.0)
-                                        as u16;
-                                    let yq = ((y_blk_off + c[1]) * 32.0).round().clamp(0.0, 65535.0)
-                                        as u16;
-                                    let zq = ((lz as f32 + c[2] + OCH2_PAD as f32) * 32.0)
-                                        .round()
-                                        .clamp(0.0, 65535.0)
-                                        as u16;
-                                    let uq = (uv[0] * 16.0).round() as u16;
-                                    let vq = (uv[1] * 16.0).round() as u16;
-                                    push_vert16(dst, [xq, yq, zq], [uq, vq], tile, meta, v_flag);
-                                };
-                                const A: f32 = 0.1464;
-                                const B: f32 = 0.8536;
-                                let planes: [[[f32; 3]; 4]; 2] = [
-                                    [[A, 0.0, A], [B, 0.0, B], [B, 1.0, B], [A, 1.0, A]],
-                                    [[A, 0.0, B], [B, 0.0, A], [B, 1.0, A], [A, 1.0, B]],
-                                ];
-                                let uvs: [[f32; 2]; 4] =
-                                    [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
-                                for p in &planes {
-                                    for &ci in &[0usize, 1, 2, 0, 2, 3] {
-                                        push_cv(p[ci], uvs[ci]);
-                                    }
-                                    for &ci in &[0usize, 2, 1, 0, 3, 2] {
-                                        push_cv(p[ci], uvs[ci]);
-                                    }
-                                }
-                            } else if vis.shape == BlockShape::Carpet
-                                && matches!(
-                                    vis.base_name.as_str(),
-                                    "pink_petals" | "wildflowers" | "lily_pad" | "leaf_litter"
-                                )
-                            {
-                                // Flat cutout ground flora (pink_petals, wildflowers, lily_pad, leaf_litter): crisp full-UV horizontal plane!
-                                let tile = vis.top_tile;
-                                let tk = block_tint_kind(&vis.base_name, 0);
-                                let tint_id = if tk != 0 {
-                                    biome_tint_code(
-                                        world.biome_name(col.get_biome_local(lx, lz)),
-                                        tk,
-                                    )
-                                } else {
-                                    0
-                                };
-                                let v_flag = 1u16 | (((tint_id & 7) as u16) << 1) | 32u16;
-                                let meta_top = pack_meta(
-                                    if vis.emissive { 1.18 } else { 0.98 },
-                                    0,
-                                    false,
-                                    vis.emissive,
-                                );
-                                let meta_bot = pack_meta(0.76, 1, false, vis.emissive);
-                                let mut push_gv = |c: [f32; 3], uv: [f32; 2], m: u16| {
-                                    let xq = ((lx as f32 + c[0] + OCH2_PAD as f32) * 32.0)
-                                        .round()
-                                        .clamp(0.0, 65535.0)
-                                        as u16;
-                                    let yq = ((y_blk_off + c[1]) * 32.0).round().clamp(0.0, 65535.0)
-                                        as u16;
-                                    let zq = ((lz as f32 + c[2] + OCH2_PAD as f32) * 32.0)
-                                        .round()
-                                        .clamp(0.0, 65535.0)
-                                        as u16;
-                                    let uq = (uv[0] * 16.0).round() as u16;
-                                    let vq = (uv[1] * 16.0).round() as u16;
-                                    push_vert16(dst, [xq, yq, zq], [uq, vq], tile, m, v_flag);
-                                };
-                                let y_plane = 0.0625;
-                                let corners = [
-                                    [0.0, y_plane, 1.0],
-                                    [1.0, y_plane, 1.0],
-                                    [1.0, y_plane, 0.0],
-                                    [0.0, y_plane, 0.0],
-                                ];
-                                let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
-                                for &ci in &[0usize, 1, 2, 0, 2, 3] {
-                                    push_gv(corners[ci], uvs[ci], meta_top);
-                                }
-                                for &ci in &[0usize, 2, 1, 0, 3, 2] {
-                                    push_gv(corners[ci], uvs[ci], meta_bot);
-                                }
-                            } else {
-                                let (cxn, cxp, czn, czp) = match vis.shape {
-                                    BlockShape::WallPost
-                                    | BlockShape::FencePost
-                                    | BlockShape::PaneThin => (
-                                        shape_connects(
-                                            vis.shape,
-                                            world.palette.vis(get_local(lxi - 1, wy, lzi)),
-                                        ),
-                                        shape_connects(
-                                            vis.shape,
-                                            world.palette.vis(get_local(lxi + 1, wy, lzi)),
-                                        ),
-                                        shape_connects(
-                                            vis.shape,
-                                            world.palette.vis(get_local(lxi, wy, lzi - 1)),
-                                        ),
-                                        shape_connects(
-                                            vis.shape,
-                                            world.palette.vis(get_local(lxi, wy, lzi + 1)),
-                                        ),
-                                    ),
-                                    _ => (false, false, false, false),
-                                };
-                                let wall_tall = matches!(vis.shape, BlockShape::WallPost) && {
-                                    let av = world.palette.vis(get_local(lxi, wy + 1, lzi));
-                                    av.is_full_cube || matches!(av.shape, BlockShape::WallPost)
-                                };
-                                let (sub_boxes, n_boxes) =
-                                    build_sub_boxes_ex(vis.shape, cxn, cxp, czn, czp, wall_tall);
-
-                                for b in &sub_boxes[..n_boxes] {
-                                    let [x0, y0, z0, x1, y1, z1] = *b;
-                                    type MeshSubFace =
-                                        (bool, u8, u8, f32, [[f32; 3]; 4], [[f32; 2]; 4]);
-                                    let sub_faces: [MeshSubFace; 6] = [
-                                        (
-                                            y1 >= 0.999 && occ_yp,
-                                            0,
-                                            0,
-                                            1.00,
-                                            [
-                                                [x0, y1, z1],
-                                                [x1, y1, z1],
-                                                [x1, y1, z0],
-                                                [x0, y1, z0],
-                                            ],
-                                            [[x0, z1], [x1, z1], [x1, z0], [x0, z0]],
-                                        ),
-                                        (
-                                            y0 <= 0.001 && occ_yn,
-                                            1,
-                                            2,
-                                            0.58,
-                                            [
-                                                [x0, y0, z0],
-                                                [x1, y0, z0],
-                                                [x1, y0, z1],
-                                                [x0, y0, z1],
-                                            ],
-                                            [[x0, z0], [x1, z0], [x1, z1], [x0, z1]],
-                                        ),
-                                        (
-                                            x1 >= 0.999 && occ_xp,
-                                            2,
-                                            1,
-                                            0.86,
-                                            [
-                                                [x1, y0, z1],
-                                                [x1, y0, z0],
-                                                [x1, y1, z0],
-                                                [x1, y1, z1],
-                                            ],
-                                            [
-                                                [1.0 - z1, 1.0 - y0],
-                                                [1.0 - z0, 1.0 - y0],
-                                                [1.0 - z0, 1.0 - y1],
-                                                [1.0 - z1, 1.0 - y1],
-                                            ],
-                                        ),
-                                        (
-                                            x0 <= 0.001 && occ_xn,
-                                            3,
-                                            1,
-                                            0.80,
-                                            [
-                                                [x0, y0, z0],
-                                                [x0, y0, z1],
-                                                [x0, y1, z1],
-                                                [x0, y1, z0],
-                                            ],
-                                            [
-                                                [z0, 1.0 - y0],
-                                                [z1, 1.0 - y0],
-                                                [z1, 1.0 - y1],
-                                                [z0, 1.0 - y1],
-                                            ],
-                                        ),
-                                        (
-                                            z1 >= 0.999 && occ_zp,
-                                            4,
-                                            1,
-                                            0.90,
-                                            [
-                                                [x0, y0, z1],
-                                                [x1, y0, z1],
-                                                [x1, y1, z1],
-                                                [x0, y1, z1],
-                                            ],
-                                            [
-                                                [x0, 1.0 - y0],
-                                                [x1, 1.0 - y0],
-                                                [x1, 1.0 - y1],
-                                                [x0, 1.0 - y1],
-                                            ],
-                                        ),
-                                        (
-                                            z0 <= 0.001 && occ_zn,
-                                            5,
-                                            1,
-                                            0.74,
-                                            [
-                                                [x1, y0, z0],
-                                                [x0, y0, z0],
-                                                [x0, y1, z0],
-                                                [x1, y1, z0],
-                                            ],
-                                            [
-                                                [1.0 - x1, 1.0 - y0],
-                                                [1.0 - x0, 1.0 - y0],
-                                                [1.0 - x0, 1.0 - y1],
-                                                [1.0 - x1, 1.0 - y1],
-                                            ],
-                                        ),
-                                    ];
-                                    for (culled, nrm_id, face_slot, face_shade, corners, luvs) in
-                                        sub_faces
-                                    {
-                                        if culled {
-                                            continue;
-                                        }
-                                        let tile = match face_slot {
-                                            0 => vis.top_tile,
-                                            2 => vis.bottom_tile,
-                                            _ => vis.side_tile,
-                                        };
-                                        let meta = pack_meta(
-                                            if vis.emissive { 1.18 } else { face_shade },
-                                            nrm_id,
-                                            vis.is_water,
-                                            vis.emissive,
-                                        );
-                                        let tk = block_tint_kind(&vis.base_name, face_slot);
-                                        let tint_id = if tk != 0 {
-                                            biome_tint_code(
-                                                world.biome_name(col.get_biome_local(lx, lz)),
-                                                tk,
-                                            )
-                                        } else {
-                                            0
-                                        };
-                                        let v_flag = 1u16 | (((tint_id & 7) as u16) << 1);
-                                        let mut push_sv = |ci: usize| {
-                                            let c = corners[ci];
-                                            let luv = luvs[ci];
+                                    let mut push_fv =
+                                        |c: [f32; 3],
+                                         luv: [f32; 2],
+                                         tile: u16,
+                                         shade: f32,
+                                         nrm_id: u8| {
                                             let xq = ((lx as f32 + c[0] + OCH2_PAD as f32) * 32.0)
                                                 .round()
                                                 .clamp(0.0, 65535.0)
@@ -1288,6 +871,12 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                                 as u16;
                                             let uq = (luv[0].clamp(0.0, 1.0) * 16.0).round() as u16;
                                             let vq = (luv[1].clamp(0.0, 1.0) * 16.0).round() as u16;
+                                            let meta = pack_meta(
+                                                if vis.emissive { 1.18 } else { shade },
+                                                nrm_id,
+                                                vis.is_water,
+                                                vis.emissive,
+                                            );
                                             push_vert16(
                                                 dst,
                                                 [xq, yq, zq],
@@ -1297,15 +886,450 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                                 v_flag,
                                             );
                                         };
-                                        push_sv(0);
-                                        push_sv(1);
-                                        push_sv(2);
-                                        push_sv(0);
-                                        push_sv(2);
-                                        push_sv(3);
+
+                                    // 1. Sloped 4-corner top liquid surface (skipped only when same fluid directly above)
+                                    if !same_up {
+                                        let tc = [
+                                            [0.0, h01, 1.0],
+                                            [1.0, h11, 1.0],
+                                            [1.0, h10, 0.0],
+                                            [0.0, h00, 0.0],
+                                        ];
+                                        let tu = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+                                        if (h01 - h10).abs() <= (h11 - h00).abs() {
+                                            for &i in &[0, 1, 2, 0, 2, 3] {
+                                                push_fv(tc[i], tu[i], top_tile, 1.00, 0);
+                                            }
+                                            if vis.transparent {
+                                                for &i in &[0, 2, 1, 0, 3, 2] {
+                                                    push_fv(tc[i], tu[i], top_tile, 0.85, 1);
+                                                }
+                                            }
+                                        } else {
+                                            for &i in &[0, 1, 3, 1, 2, 3] {
+                                                push_fv(tc[i], tu[i], top_tile, 1.00, 0);
+                                            }
+                                            if vis.transparent {
+                                                for &i in &[0, 3, 1, 1, 3, 2] {
+                                                    push_fv(tc[i], tu[i], top_tile, 0.85, 1);
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 2. Bottom liquid face
+                                    if !same_dn && !occ_yn {
+                                        let bc = [
+                                            [0.0, 0.0, 0.0],
+                                            [1.0, 0.0, 0.0],
+                                            [1.0, 0.0, 1.0],
+                                            [0.0, 0.0, 1.0],
+                                        ];
+                                        let bu = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+                                        for &i in &[0, 1, 2, 0, 2, 3] {
+                                            push_fv(bc[i], bu[i], vis.bottom_tile, 0.58, 1);
+                                        }
+                                    }
+
+                                    // 3. Tapered side walls matching exact edge corner heights (h_a, h_b -> 0.0)
+                                    type FluidSideDef =
+                                        (bool, u8, f32, [[f32; 3]; 4], [[f32; 2]; 4]);
+                                    let side_defs: [FluidSideDef; 4] = [
+                                        (
+                                            same_xp || occ_xp,
+                                            2,
+                                            0.86,
+                                            [
+                                                [1.0, 0.0, 1.0],
+                                                [1.0, 0.0, 0.0],
+                                                [1.0, h10, 0.0],
+                                                [1.0, h11, 1.0],
+                                            ],
+                                            [
+                                                [0.0, 1.0],
+                                                [1.0, 1.0],
+                                                [1.0, 1.0 - h10],
+                                                [0.0, 1.0 - h11],
+                                            ],
+                                        ),
+                                        (
+                                            same_xn || occ_xn,
+                                            3,
+                                            0.80,
+                                            [
+                                                [0.0, 0.0, 0.0],
+                                                [0.0, 0.0, 1.0],
+                                                [0.0, h01, 1.0],
+                                                [0.0, h00, 0.0],
+                                            ],
+                                            [
+                                                [0.0, 1.0],
+                                                [1.0, 1.0],
+                                                [1.0, 1.0 - h01],
+                                                [0.0, 1.0 - h00],
+                                            ],
+                                        ),
+                                        (
+                                            same_zp || occ_zp,
+                                            4,
+                                            0.90,
+                                            [
+                                                [0.0, 0.0, 1.0],
+                                                [1.0, 0.0, 1.0],
+                                                [1.0, h11, 1.0],
+                                                [0.0, h01, 1.0],
+                                            ],
+                                            [
+                                                [0.0, 1.0],
+                                                [1.0, 1.0],
+                                                [1.0, 1.0 - h11],
+                                                [0.0, 1.0 - h01],
+                                            ],
+                                        ),
+                                        (
+                                            same_zn || occ_zn,
+                                            5,
+                                            0.74,
+                                            [
+                                                [1.0, 0.0, 0.0],
+                                                [0.0, 0.0, 0.0],
+                                                [0.0, h00, 0.0],
+                                                [1.0, h10, 0.0],
+                                            ],
+                                            [
+                                                [0.0, 1.0],
+                                                [1.0, 1.0],
+                                                [1.0, 1.0 - h00],
+                                                [0.0, 1.0 - h10],
+                                            ],
+                                        ),
+                                    ];
+                                    for (culled, nrm_id, shade, sc, su) in side_defs {
+                                        if culled {
+                                            continue;
+                                        }
+                                        for &i in &[0, 1, 2, 0, 2, 3] {
+                                            push_fv(sc[i], su[i], vis.side_tile, shade, nrm_id);
+                                        }
+                                    }
+                                } else if vis.shape == BlockShape::CrossPlant {
+                                    // Authentic Mojang ±45° crossed diagonal 2D planes for flowers, grass, ferns, bushes, saplings, crops!
+                                    // Uses full [0..1, 0..1] UV (never cropped thick boxes), double-sided for 360° visibility, crisp alpha-cutout!
+                                    let tile = vis.side_tile;
+                                    let tk = block_tint_kind(&vis.base_name, 1);
+                                    let tint_id = if tk != 0 {
+                                        biome_tint_code(
+                                            world.biome_name(col.get_biome_local(lx, lz)),
+                                            tk,
+                                        )
+                                    } else {
+                                        0
+                                    };
+                                    let v_flag = 1u16 | (((tint_id & 7) as u16) << 1) | 32u16;
+                                    let shade = if vis.emissive { 1.18 } else { 0.94 };
+                                    let meta = pack_meta(shade, 0, false, vis.emissive);
+                                    let mut push_cv = |c: [f32; 3], uv: [f32; 2]| {
+                                        let xq = ((lx as f32 + c[0] + OCH2_PAD as f32) * 32.0)
+                                            .round()
+                                            .clamp(0.0, 65535.0)
+                                            as u16;
+                                        let yq =
+                                            ((y_blk_off + c[1]) * 32.0).round().clamp(0.0, 65535.0)
+                                                as u16;
+                                        let zq = ((lz as f32 + c[2] + OCH2_PAD as f32) * 32.0)
+                                            .round()
+                                            .clamp(0.0, 65535.0)
+                                            as u16;
+                                        let uq = (uv[0] * 16.0).round() as u16;
+                                        let vq = (uv[1] * 16.0).round() as u16;
+                                        push_vert16(
+                                            dst,
+                                            [xq, yq, zq],
+                                            [uq, vq],
+                                            tile,
+                                            meta,
+                                            v_flag,
+                                        );
+                                    };
+                                    const A: f32 = 0.1464;
+                                    const B: f32 = 0.8536;
+                                    let planes: [[[f32; 3]; 4]; 2] = [
+                                        [[A, 0.0, A], [B, 0.0, B], [B, 1.0, B], [A, 1.0, A]],
+                                        [[A, 0.0, B], [B, 0.0, A], [B, 1.0, A], [A, 1.0, B]],
+                                    ];
+                                    let uvs: [[f32; 2]; 4] =
+                                        [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+                                    for p in &planes {
+                                        for &ci in &[0usize, 1, 2, 0, 2, 3] {
+                                            push_cv(p[ci], uvs[ci]);
+                                        }
+                                        for &ci in &[0usize, 2, 1, 0, 3, 2] {
+                                            push_cv(p[ci], uvs[ci]);
+                                        }
+                                    }
+                                } else if vis.shape == BlockShape::Carpet
+                                    && matches!(
+                                        vis.base_name.as_str(),
+                                        "pink_petals" | "wildflowers" | "lily_pad" | "leaf_litter"
+                                    )
+                                {
+                                    // Flat cutout ground flora (pink_petals, wildflowers, lily_pad, leaf_litter): crisp full-UV horizontal plane!
+                                    let tile = vis.top_tile;
+                                    let tk = block_tint_kind(&vis.base_name, 0);
+                                    let tint_id = if tk != 0 {
+                                        biome_tint_code(
+                                            world.biome_name(col.get_biome_local(lx, lz)),
+                                            tk,
+                                        )
+                                    } else {
+                                        0
+                                    };
+                                    let v_flag = 1u16 | (((tint_id & 7) as u16) << 1) | 32u16;
+                                    let meta_top = pack_meta(
+                                        if vis.emissive { 1.18 } else { 0.98 },
+                                        0,
+                                        false,
+                                        vis.emissive,
+                                    );
+                                    let meta_bot = pack_meta(0.76, 1, false, vis.emissive);
+                                    let mut push_gv = |c: [f32; 3], uv: [f32; 2], m: u16| {
+                                        let xq = ((lx as f32 + c[0] + OCH2_PAD as f32) * 32.0)
+                                            .round()
+                                            .clamp(0.0, 65535.0)
+                                            as u16;
+                                        let yq =
+                                            ((y_blk_off + c[1]) * 32.0).round().clamp(0.0, 65535.0)
+                                                as u16;
+                                        let zq = ((lz as f32 + c[2] + OCH2_PAD as f32) * 32.0)
+                                            .round()
+                                            .clamp(0.0, 65535.0)
+                                            as u16;
+                                        let uq = (uv[0] * 16.0).round() as u16;
+                                        let vq = (uv[1] * 16.0).round() as u16;
+                                        push_vert16(dst, [xq, yq, zq], [uq, vq], tile, m, v_flag);
+                                    };
+                                    let y_plane = 0.0625;
+                                    let corners = [
+                                        [0.0, y_plane, 1.0],
+                                        [1.0, y_plane, 1.0],
+                                        [1.0, y_plane, 0.0],
+                                        [0.0, y_plane, 0.0],
+                                    ];
+                                    let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+                                    for &ci in &[0usize, 1, 2, 0, 2, 3] {
+                                        push_gv(corners[ci], uvs[ci], meta_top);
+                                    }
+                                    for &ci in &[0usize, 2, 1, 0, 3, 2] {
+                                        push_gv(corners[ci], uvs[ci], meta_bot);
+                                    }
+                                } else {
+                                    let (cxn, cxp, czn, czp) = match vis.shape {
+                                        BlockShape::WallPost
+                                        | BlockShape::FencePost
+                                        | BlockShape::PaneThin => (
+                                            shape_connects(
+                                                vis.shape,
+                                                world.palette.vis(get_local(lxi - 1, wy, lzi)),
+                                            ),
+                                            shape_connects(
+                                                vis.shape,
+                                                world.palette.vis(get_local(lxi + 1, wy, lzi)),
+                                            ),
+                                            shape_connects(
+                                                vis.shape,
+                                                world.palette.vis(get_local(lxi, wy, lzi - 1)),
+                                            ),
+                                            shape_connects(
+                                                vis.shape,
+                                                world.palette.vis(get_local(lxi, wy, lzi + 1)),
+                                            ),
+                                        ),
+                                        _ => (false, false, false, false),
+                                    };
+                                    let wall_tall = matches!(vis.shape, BlockShape::WallPost) && {
+                                        let av = world.palette.vis(get_local(lxi, wy + 1, lzi));
+                                        av.is_full_cube || matches!(av.shape, BlockShape::WallPost)
+                                    };
+                                    let (sub_boxes, n_boxes) = build_sub_boxes_ex(
+                                        vis.shape, cxn, cxp, czn, czp, wall_tall,
+                                    );
+
+                                    for b in &sub_boxes[..n_boxes] {
+                                        let [x0, y0, z0, x1, y1, z1] = *b;
+                                        type MeshSubFace =
+                                            (bool, u8, u8, f32, [[f32; 3]; 4], [[f32; 2]; 4]);
+                                        let sub_faces: [MeshSubFace; 6] = [
+                                            (
+                                                y1 >= 0.999 && occ_yp,
+                                                0,
+                                                0,
+                                                1.00,
+                                                [
+                                                    [x0, y1, z1],
+                                                    [x1, y1, z1],
+                                                    [x1, y1, z0],
+                                                    [x0, y1, z0],
+                                                ],
+                                                [[x0, z1], [x1, z1], [x1, z0], [x0, z0]],
+                                            ),
+                                            (
+                                                y0 <= 0.001 && occ_yn,
+                                                1,
+                                                2,
+                                                0.58,
+                                                [
+                                                    [x0, y0, z0],
+                                                    [x1, y0, z0],
+                                                    [x1, y0, z1],
+                                                    [x0, y0, z1],
+                                                ],
+                                                [[x0, z0], [x1, z0], [x1, z1], [x0, z1]],
+                                            ),
+                                            (
+                                                x1 >= 0.999 && occ_xp,
+                                                2,
+                                                1,
+                                                0.86,
+                                                [
+                                                    [x1, y0, z1],
+                                                    [x1, y0, z0],
+                                                    [x1, y1, z0],
+                                                    [x1, y1, z1],
+                                                ],
+                                                [
+                                                    [1.0 - z1, 1.0 - y0],
+                                                    [1.0 - z0, 1.0 - y0],
+                                                    [1.0 - z0, 1.0 - y1],
+                                                    [1.0 - z1, 1.0 - y1],
+                                                ],
+                                            ),
+                                            (
+                                                x0 <= 0.001 && occ_xn,
+                                                3,
+                                                1,
+                                                0.80,
+                                                [
+                                                    [x0, y0, z0],
+                                                    [x0, y0, z1],
+                                                    [x0, y1, z1],
+                                                    [x0, y1, z0],
+                                                ],
+                                                [
+                                                    [z0, 1.0 - y0],
+                                                    [z1, 1.0 - y0],
+                                                    [z1, 1.0 - y1],
+                                                    [z0, 1.0 - y1],
+                                                ],
+                                            ),
+                                            (
+                                                z1 >= 0.999 && occ_zp,
+                                                4,
+                                                1,
+                                                0.90,
+                                                [
+                                                    [x0, y0, z1],
+                                                    [x1, y0, z1],
+                                                    [x1, y1, z1],
+                                                    [x0, y1, z1],
+                                                ],
+                                                [
+                                                    [x0, 1.0 - y0],
+                                                    [x1, 1.0 - y0],
+                                                    [x1, 1.0 - y1],
+                                                    [x0, 1.0 - y1],
+                                                ],
+                                            ),
+                                            (
+                                                z0 <= 0.001 && occ_zn,
+                                                5,
+                                                1,
+                                                0.74,
+                                                [
+                                                    [x1, y0, z0],
+                                                    [x0, y0, z0],
+                                                    [x0, y1, z0],
+                                                    [x1, y1, z0],
+                                                ],
+                                                [
+                                                    [1.0 - x1, 1.0 - y0],
+                                                    [1.0 - x0, 1.0 - y0],
+                                                    [1.0 - x0, 1.0 - y1],
+                                                    [1.0 - x1, 1.0 - y1],
+                                                ],
+                                            ),
+                                        ];
+                                        for (
+                                            culled,
+                                            nrm_id,
+                                            face_slot,
+                                            face_shade,
+                                            corners,
+                                            luvs,
+                                        ) in sub_faces
+                                        {
+                                            if culled {
+                                                continue;
+                                            }
+                                            let tile = match face_slot {
+                                                0 => vis.top_tile,
+                                                2 => vis.bottom_tile,
+                                                _ => vis.side_tile,
+                                            };
+                                            let meta = pack_meta(
+                                                if vis.emissive { 1.18 } else { face_shade },
+                                                nrm_id,
+                                                vis.is_water,
+                                                vis.emissive,
+                                            );
+                                            let tk = block_tint_kind(&vis.base_name, face_slot);
+                                            let tint_id = if tk != 0 {
+                                                biome_tint_code(
+                                                    world.biome_name(col.get_biome_local(lx, lz)),
+                                                    tk,
+                                                )
+                                            } else {
+                                                0
+                                            };
+                                            let v_flag = 1u16 | (((tint_id & 7) as u16) << 1);
+                                            let mut push_sv = |ci: usize| {
+                                                let c = corners[ci];
+                                                let luv = luvs[ci];
+                                                let xq = ((lx as f32 + c[0] + OCH2_PAD as f32)
+                                                    * 32.0)
+                                                    .round()
+                                                    .clamp(0.0, 65535.0)
+                                                    as u16;
+                                                let yq = ((y_blk_off + c[1]) * 32.0)
+                                                    .round()
+                                                    .clamp(0.0, 65535.0)
+                                                    as u16;
+                                                let zq = ((lz as f32 + c[2] + OCH2_PAD as f32)
+                                                    * 32.0)
+                                                    .round()
+                                                    .clamp(0.0, 65535.0)
+                                                    as u16;
+                                                let uq =
+                                                    (luv[0].clamp(0.0, 1.0) * 16.0).round() as u16;
+                                                let vq =
+                                                    (luv[1].clamp(0.0, 1.0) * 16.0).round() as u16;
+                                                push_vert16(
+                                                    dst,
+                                                    [xq, yq, zq],
+                                                    [uq, vq],
+                                                    tile,
+                                                    meta,
+                                                    v_flag,
+                                                );
+                                            };
+                                            push_sv(0);
+                                            push_sv(1);
+                                            push_sv(2);
+                                            push_sv(0);
+                                            push_sv(2);
+                                            push_sv(3);
+                                        }
                                     }
                                 }
-                            }
                             }
                         }
 

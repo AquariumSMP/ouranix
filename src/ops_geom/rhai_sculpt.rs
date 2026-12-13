@@ -28,11 +28,71 @@ pub(super) struct ScriptState {
     pub(super) cmds: Vec<ScriptCmd>,
     pub(super) overlay: HashMap<(i32, i32, i32), String>,
     pub(super) est_blocks: usize,
+    pub(super) max_blocks: usize,
+    pub(super) max_native_steps: u64,
+    pub(super) native_steps: u64,
+    pub(super) started_at: Instant,
+    pub(super) timeout_dur: Option<Duration>,
     pub(super) logs: Vec<String>,
+    pub(super) abort_code: Option<&'static str>,
     pub(super) aborted: Option<String>,
 }
 
+impl ScriptState {
+    #[inline]
+    pub(super) fn check_and_add_blocks(&mut self, delta: usize, caller: &str) -> bool {
+        if self.aborted.is_some() {
+            return false;
+        }
+        if self
+            .est_blocks
+            .checked_add(delta)
+            .is_none_or(|next| next > self.max_blocks)
+        {
+            self.abort_code = Some("RHAI_BLOCK_BUDGET");
+            self.aborted = Some(format!(
+                "Exceeded max {} blocks budget in {}",
+                self.max_blocks, caller
+            ));
+            return false;
+        }
+        self.est_blocks += delta;
+        true
+    }
+
+    #[inline]
+    pub(super) fn charge_native_work(&mut self, steps: u64) -> bool {
+        if self.aborted.is_some() {
+            return false;
+        }
+        let prev = self.native_steps;
+        self.native_steps = self.native_steps.saturating_add(steps.max(1));
+        if self.native_steps > self.max_native_steps {
+            self.abort_code = Some("RHAI_MAX_OPERATIONS");
+            self.aborted = Some(format!(
+                "Native geometry loop exceeded max_operations limit ({} ops)",
+                self.max_native_steps
+            ));
+            return false;
+        }
+        if ((prev >> 10) != (self.native_steps >> 10) || steps >= 1024)
+            && let Some(lim) = self.timeout_dur
+            && self.started_at.elapsed() >= lim
+        {
+            self.abort_code = Some("RHAI_TIMEOUT");
+            self.aborted = Some(format!(
+                "Native geometry loop timed out after {}ms (limit {}ms)",
+                self.started_at.elapsed().as_millis(),
+                lim.as_millis()
+            ));
+            return false;
+        }
+        true
+    }
+}
+
 pub(super) const MAX_SCRIPT_EST_BLOCKS: usize = 4_000_000;
+const MAX_SCRIPT_COORD: i64 = 30_000_000;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct EvalSculptReport {
@@ -133,11 +193,20 @@ pub fn op_eval_sculpt(
         })
         .unwrap_or([0, 0, 0]);
 
+    let started_at = Instant::now();
+    let timeout_dur = (timeout_ms > 0).then(|| Duration::from_millis(timeout_ms));
+
     let state = Arc::new(Mutex::new(ScriptState {
         cmds: Vec::with_capacity(2048),
         overlay: HashMap::new(),
         est_blocks: 0,
+        max_blocks,
+        max_native_steps: max_ops,
+        native_steps: 0,
+        started_at,
+        timeout_dur,
         logs: Vec::new(),
+        abort_code: None,
         aborted: None,
     }));
 
@@ -150,8 +219,6 @@ pub fn op_eval_sculpt(
     engine.set_max_map_size(16_384);
 
     // Sandbox deterministic step/block-budget guard + optional wall-clock circuit breaker via Rhai `on_progress`
-    let started_at = Instant::now();
-    let timeout_dur = (timeout_ms > 0).then(|| Duration::from_millis(timeout_ms));
     let check_mask: u64 = if timeout_ms > 0 && timeout_ms <= 250 {
         0x3F
     } else {
@@ -173,6 +240,12 @@ pub fn op_eval_sculpt(
                     return Some(Dynamic::from("RHAI_TIMEOUT"));
                 }
                 let g = st_prog.lock();
+                if let Some(code) = g.abort_code {
+                    return Some(Dynamic::from(code));
+                }
+                if g.native_steps.saturating_add(ops) > max_ops {
+                    return Some(Dynamic::from("RHAI_MAX_OPERATIONS"));
+                }
                 if g.aborted.is_some() || g.est_blocks > max_blocks {
                     return Some(Dynamic::from("RHAI_BLOCK_BUDGET"));
                 }
@@ -189,14 +262,21 @@ pub fn op_eval_sculpt(
         let st = state.clone();
         engine.register_fn("set", move |x: i64, y: i64, z: i64, blk: &str| {
             let mut g = st.lock();
-            if g.est_blocks >= MAX_SCRIPT_EST_BLOCKS {
-                g.aborted =
-                    Some("Exceeded max 2.5M blocks budget in single eval_sculpt call".into());
+            if x.abs() > MAX_SCRIPT_COORD
+                || y.abs() > MAX_SCRIPT_COORD
+                || z.abs() > MAX_SCRIPT_COORD
+            {
+                g.abort_code = Some("RHAI_BLOCK_BUDGET");
+                g.aborted = Some("Coordinate out of bounds in set()".into());
                 return;
             }
-            g.est_blocks += 1;
+            if !g.check_and_add_blocks(1, "set()") || !g.charge_native_work(1) {
+                return;
+            }
             let bs = blk.to_string();
-            g.overlay.insert((x as i32, y as i32, z as i32), bs.clone());
+            if g.overlay.len() <= 250_000 {
+                g.overlay.insert((x as i32, y as i32, z as i32), bs.clone());
+            }
             g.cmds
                 .push(ScriptCmd::Set(x as i32, y as i32, z as i32, bs));
         });
@@ -207,28 +287,50 @@ pub fn op_eval_sculpt(
             "fill",
             move |x0: i64, y0: i64, z0: i64, x1: i64, y1: i64, z1: i64, blk: &str| {
                 let mut g = st.lock();
-                let vol = ((x1 - x0).abs() + 1) * ((y1 - y0).abs() + 1) * ((z1 - z0).abs() + 1);
-                if g.est_blocks + vol as usize > MAX_SCRIPT_EST_BLOCKS {
-                    g.aborted = Some("Exceeded max 4M blocks budget in fill()".into());
+                if g.aborted.is_some() {
                     return;
                 }
-                g.est_blocks += vol as usize;
+                if [x0, y0, z0, x1, y1, z1]
+                    .iter()
+                    .any(|&c| c.abs() > MAX_SCRIPT_COORD)
+                {
+                    g.abort_code = Some("RHAI_BLOCK_BUDGET");
+                    g.aborted = Some("Coordinate out of bounds in fill()".into());
+                    return;
+                }
+                let (xa, xb) = (x0.min(x1), x0.max(x1));
+                let (ya, yb) = (y0.min(y1), y0.max(y1));
+                let (za, zb) = (z0.min(z1), z0.max(z1));
+                // Overflow-proof u128 volume calculation (prevents i64 wraparound bypasses!)
+                let dx = (xb - xa + 1) as u128;
+                let dy = (yb - ya + 1) as u128;
+                let dz = (zb - za + 1) as u128;
+                let vol_u128 = dx.saturating_mul(dy).saturating_mul(dz);
+                if vol_u128 > g.max_blocks as u128 {
+                    g.abort_code = Some("RHAI_BLOCK_BUDGET");
+                    g.aborted = Some(format!(
+                        "Exceeded max {} blocks budget in fill() (requested {} blocks)",
+                        g.max_blocks, vol_u128
+                    ));
+                    return;
+                }
+                let vol = vol_u128 as usize;
+                if !g.check_and_add_blocks(vol, "fill()") || !g.charge_native_work(vol as u64) {
+                    return;
+                }
                 let bs = blk.to_string();
                 // Sync modest fills into overlay so `get(x,y,z)` inside the same script sees filled blocks!
-                if vol <= 40_000 && g.overlay.len() + (vol as usize) <= 250_000 {
-                    let (xa, xb) = ((x0 as i32).min(x1 as i32), (x0 as i32).max(x1 as i32));
-                    let (ya, yb) = ((y0 as i32).min(y1 as i32), (y0 as i32).max(y1 as i32));
-                    let (za, zb) = ((z0 as i32).min(z1 as i32), (z0 as i32).max(z1 as i32));
-                    for x in xa..=xb {
-                        for y in ya..=yb {
-                            for z in za..=zb {
+                if vol <= 40_000 && g.overlay.len().saturating_add(vol) <= 250_000 {
+                    for x in (xa as i32)..=(xb as i32) {
+                        for y in (ya as i32)..=(yb as i32) {
+                            for z in (za as i32)..=(zb as i32) {
                                 g.overlay.insert((x, y, z), bs.clone());
                             }
                         }
                     }
                 }
                 g.cmds.push(ScriptCmd::Fill(
-                    x0 as i32, y0 as i32, z0 as i32, x1 as i32, y1 as i32, z1 as i32, bs,
+                    xa as i32, ya as i32, za as i32, xb as i32, yb as i32, zb as i32, bs,
                 ));
             },
         );
@@ -239,13 +341,14 @@ pub fn op_eval_sculpt(
             "sphere",
             move |cx: f64, cy: f64, cz: f64, r: f64, blk: &str| {
                 let mut g = st.lock();
-                let rf = (r as f32).clamp(0.5, 96.0);
-                let vol = (4.2 * rf * rf * rf) as usize;
-                if g.est_blocks + vol > MAX_SCRIPT_EST_BLOCKS {
-                    g.aborted = Some("Exceeded max 2.5M blocks budget in sphere()".into());
+                if !(cx.is_finite() && cy.is_finite() && cz.is_finite() && r.is_finite()) {
                     return;
                 }
-                g.est_blocks += vol;
+                let rf = (r as f32).clamp(0.5, 96.0);
+                let vol = (4.2 * rf * rf * rf) as usize;
+                if !g.check_and_add_blocks(vol, "sphere()") || !g.charge_native_work(vol as u64) {
+                    return;
+                }
                 g.cmds.push(ScriptCmd::Sphere(
                     cx as f32,
                     cy as f32,
@@ -263,13 +366,16 @@ pub fn op_eval_sculpt(
             "hollow_sphere",
             move |cx: f64, cy: f64, cz: f64, r: f64, blk: &str| {
                 let mut g = st.lock();
-                let rf = (r as f32).clamp(0.5, 96.0);
-                let vol = (14.0 * rf * rf) as usize;
-                if g.est_blocks + vol > MAX_SCRIPT_EST_BLOCKS {
-                    g.aborted = Some("Exceeded max 2.5M blocks budget in hollow_sphere()".into());
+                if !(cx.is_finite() && cy.is_finite() && cz.is_finite() && r.is_finite()) {
                     return;
                 }
-                g.est_blocks += vol;
+                let rf = (r as f32).clamp(0.5, 96.0);
+                let vol = (14.0 * rf * rf) as usize;
+                if !g.check_and_add_blocks(vol, "hollow_sphere()")
+                    || !g.charge_native_work(vol as u64)
+                {
+                    return;
+                }
                 g.cmds.push(ScriptCmd::Sphere(
                     cx as f32,
                     cy as f32,
@@ -287,17 +393,19 @@ pub fn op_eval_sculpt(
             "ellipsoid",
             move |cx: f64, cy: f64, cz: f64, rx: f64, ry: f64, rz: f64, blk: &str| {
                 let mut g = st.lock();
+                if ![cx, cy, cz, rx, ry, rz].iter().all(|v| v.is_finite()) {
+                    return;
+                }
                 let (rxf, ryf, rzf) = (
                     (rx as f32).clamp(0.5, 128.0),
                     (ry as f32).clamp(0.5, 128.0),
                     (rz as f32).clamp(0.5, 128.0),
                 );
                 let vol = (4.2 * rxf * ryf * rzf) as usize;
-                if g.est_blocks + vol > MAX_SCRIPT_EST_BLOCKS {
-                    g.aborted = Some("Exceeded max 2.5M blocks budget in ellipsoid()".into());
+                if !g.check_and_add_blocks(vol, "ellipsoid()") || !g.charge_native_work(vol as u64)
+                {
                     return;
                 }
-                g.est_blocks += vol;
                 g.cmds.push(ScriptCmd::Ellipsoid(
                     cx as f32,
                     cy as f32,
@@ -317,16 +425,21 @@ pub fn op_eval_sculpt(
             "line",
             move |x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, r: f64, blk: &str| {
                 let mut g = st.lock();
-                let dist = (((x1 - x0).powi(2) + (y1 - y0).powi(2) + (z1 - z0).powi(2)).sqrt()
-                    as f32)
-                    .max(1.0);
-                let rf = (r as f32).clamp(0.0, 24.0);
-                let vol = (dist * (rf * 2.0 + 1.0).powi(2)) as usize;
-                if g.est_blocks + vol > MAX_SCRIPT_EST_BLOCKS {
-                    g.aborted = Some("Exceeded max 2.5M blocks budget in line()".into());
+                if ![x0, y0, z0, x1, y1, z1, r].iter().all(|v| v.is_finite()) {
                     return;
                 }
-                g.est_blocks += vol;
+                let raw_dist = ((x1 - x0).powi(2) + (y1 - y0).powi(2) + (z1 - z0).powi(2)).sqrt();
+                if !raw_dist.is_finite() || raw_dist > 2048.0 {
+                    g.abort_code = Some("RHAI_BLOCK_BUDGET");
+                    g.aborted = Some("line() length exceeds 2048 blocks".into());
+                    return;
+                }
+                let dist = (raw_dist as f32).max(1.0);
+                let rf = (r as f32).clamp(0.0, 24.0);
+                let vol = (dist * (rf * 2.0 + 1.0).powi(2)) as usize;
+                if !g.check_and_add_blocks(vol, "line()") || !g.charge_native_work(vol as u64) {
+                    return;
+                }
                 g.cmds.push(ScriptCmd::Line(
                     x0 as f32,
                     y0 as f32,
@@ -346,14 +459,15 @@ pub fn op_eval_sculpt(
             "cylinder",
             move |cx: f64, y0: i64, cz: f64, r: f64, h: i64, blk: &str| {
                 let mut g = st.lock();
+                if !(cx.is_finite() && cz.is_finite() && r.is_finite()) {
+                    return;
+                }
                 let rf = (r as f32).clamp(0.5, 96.0);
                 let hi = h.clamp(1, 512) as i32;
                 let vol = (std::f32::consts::PI * rf * rf * hi as f32) as usize;
-                if g.est_blocks + vol > MAX_SCRIPT_EST_BLOCKS {
-                    g.aborted = Some("Exceeded max 4M blocks budget in cylinder()".into());
+                if !g.check_and_add_blocks(vol, "cylinder()") || !g.charge_native_work(vol as u64) {
                     return;
                 }
-                g.est_blocks += vol;
                 g.cmds.push(ScriptCmd::Cylinder(
                     cx as f32,
                     y0 as i32,
@@ -372,14 +486,17 @@ pub fn op_eval_sculpt(
             "hollow_cylinder",
             move |cx: f64, y0: i64, cz: f64, r: f64, h: i64, blk: &str| {
                 let mut g = st.lock();
+                if !(cx.is_finite() && cz.is_finite() && r.is_finite()) {
+                    return;
+                }
                 let rf = (r as f32).clamp(1.0, 96.0);
                 let hi = h.clamp(1, 512) as i32;
                 let vol = (TAU * rf * hi as f32 * 1.5) as usize;
-                if g.est_blocks + vol > MAX_SCRIPT_EST_BLOCKS {
-                    g.aborted = Some("Exceeded max 4M blocks budget in hollow_cylinder()".into());
+                if !g.check_and_add_blocks(vol, "hollow_cylinder()")
+                    || !g.charge_native_work(vol as u64)
+                {
                     return;
                 }
-                g.est_blocks += vol;
                 g.cmds.push(ScriptCmd::Cylinder(
                     cx as f32,
                     y0 as i32,
@@ -398,15 +515,16 @@ pub fn op_eval_sculpt(
             "cone",
             move |cx: f64, y0: i64, cz: f64, r_bot: f64, r_top: f64, h: i64, blk: &str| {
                 let mut g = st.lock();
+                if ![cx, cz, r_bot, r_top].iter().all(|v| v.is_finite()) {
+                    return;
+                }
                 let rb = (r_bot as f32).clamp(0.5, 96.0);
                 let rt = (r_top as f32).clamp(0.0, 96.0);
                 let hi = h.clamp(1, 512) as i32;
                 let vol = (std::f32::consts::PI * rb.max(rt).powi(2) * hi as f32 * 0.5) as usize;
-                if g.est_blocks + vol > MAX_SCRIPT_EST_BLOCKS {
-                    g.aborted = Some("Exceeded max 4M blocks budget in cone()".into());
+                if !g.check_and_add_blocks(vol, "cone()") || !g.charge_native_work(vol as u64) {
                     return;
                 }
-                g.est_blocks += vol;
                 g.cmds.push(ScriptCmd::Cone(
                     cx as f32,
                     y0 as i32,
@@ -426,15 +544,18 @@ pub fn op_eval_sculpt(
             "hollow_cone",
             move |cx: f64, y0: i64, cz: f64, r_bot: f64, r_top: f64, h: i64, blk: &str| {
                 let mut g = st.lock();
+                if ![cx, cz, r_bot, r_top].iter().all(|v| v.is_finite()) {
+                    return;
+                }
                 let rb = (r_bot as f32).clamp(0.5, 96.0);
                 let rt = (r_top as f32).clamp(0.0, 96.0);
                 let hi = h.clamp(1, 512) as i32;
                 let vol = (TAU * (rb + rt) * 0.5 * hi as f32 * 1.5) as usize;
-                if g.est_blocks + vol > MAX_SCRIPT_EST_BLOCKS {
-                    g.aborted = Some("Exceeded max 4M blocks budget in hollow_cone()".into());
+                if !g.check_and_add_blocks(vol, "hollow_cone()")
+                    || !g.charge_native_work(vol as u64)
+                {
                     return;
                 }
-                g.est_blocks += vol;
                 g.cmds.push(ScriptCmd::Cone(
                     cx as f32,
                     y0 as i32,
@@ -462,17 +583,25 @@ pub fn op_eval_sculpt(
                   r: f64,
                   blk: &str| {
                 let mut g = st.lock();
-                let dist = (((x1 - x0).powi(2) + (y1 - y0).powi(2) + (z1 - z0).powi(2)).sqrt()
-                    as f32
-                    + (peak_h.abs() as f32) * 1.5)
-                    .max(1.0);
-                let rf = (r as f32).clamp(0.0, 16.0);
-                let vol = (dist * (rf * 2.0 + 1.0).powi(2)) as usize;
-                if g.est_blocks + vol > MAX_SCRIPT_EST_BLOCKS {
-                    g.aborted = Some("Exceeded max 4M blocks budget in arch()".into());
+                if ![x0, y0, z0, x1, y1, z1, peak_h, r]
+                    .iter()
+                    .all(|v| v.is_finite())
+                {
                     return;
                 }
-                g.est_blocks += vol;
+                let raw_dist = ((x1 - x0).powi(2) + (y1 - y0).powi(2) + (z1 - z0).powi(2)).sqrt()
+                    + peak_h.abs() * 1.5;
+                if !raw_dist.is_finite() || raw_dist > 2048.0 {
+                    g.abort_code = Some("RHAI_BLOCK_BUDGET");
+                    g.aborted = Some("arch() span exceeds 2048 blocks".into());
+                    return;
+                }
+                let dist = (raw_dist as f32).max(1.0);
+                let rf = (r as f32).clamp(0.0, 16.0);
+                let vol = (dist * (rf * 2.0 + 1.0).powi(2)) as usize;
+                if !g.check_and_add_blocks(vol, "arch()") || !g.charge_native_work(vol as u64) {
+                    return;
+                }
                 g.cmds.push(ScriptCmd::Arch(
                     x0 as f32,
                     y0 as f32,
@@ -494,7 +623,11 @@ pub fn op_eval_sculpt(
             move |x: i64, y: i64, z: i64, blk: &str, max_drop: i64| {
                 let mut g = st.lock();
                 let drop = max_drop.clamp(1, 256) as i32;
-                g.est_blocks += drop as usize;
+                if !g.check_and_add_blocks(drop as usize, "ground_down()")
+                    || !g.charge_native_work(drop as u64)
+                {
+                    return;
+                }
                 g.cmds.push(ScriptCmd::GroundDown(
                     x as i32,
                     y as i32,
@@ -509,6 +642,9 @@ pub fn op_eval_sculpt(
         let st = state.clone();
         engine.register_fn("set_biome", move |x: i64, z: i64, biome: &str| {
             let mut g = st.lock();
+            if !g.check_and_add_blocks(1, "set_biome()") || !g.charge_native_work(1) {
+                return;
+            }
             g.cmds
                 .push(ScriptCmd::SetBiome(x as i32, z as i32, biome.to_string()));
         });
@@ -858,17 +994,38 @@ pub fn op_eval_sculpt(
             })
         })?;
 
-    let (cmds, logs, est, aborted) = {
+    let (cmds, logs, est, native_steps_used, abort_code, aborted) = {
         let mut g = state.lock();
         (
             std::mem::take(&mut g.cmds),
             std::mem::take(&mut g.logs),
             g.est_blocks,
+            g.native_steps,
+            g.abort_code.take(),
             g.aborted.take(),
         )
     };
     if let Some(err) = aborted {
-        return Err(err);
+        let code_tag = abort_code.unwrap_or("RHAI_BLOCK_BUDGET");
+        let is_timeout = code_tag == "RHAI_TIMEOUT";
+        let ops_used = ops_counter
+            .load(Ordering::Relaxed)
+            .saturating_add(native_steps_used);
+        let elapsed_ms = started_at.elapsed().as_millis() as u64;
+        return Err(serde_json::to_string(&json!({
+            "error": true,
+            "status": if is_timeout { "TIMEOUT" } else { "FAIL" },
+            "is_timeout": is_timeout,
+            "code": code_tag,
+            "message": err,
+            "budget_mode": budget_mode,
+            "max_operations": max_ops,
+            "operations_executed": ops_used,
+            "max_blocks": max_blocks,
+            "timeout_ms": timeout_ms,
+            "elapsed_ms": elapsed_ms
+        }))
+        .unwrap_or(err));
     }
 
     // Check region lock bounds & commit atomically inside ONE Undo transaction!
@@ -1148,7 +1305,9 @@ pub fn op_eval_sculpt(
         }
         let dirty_chunks = dirty.len();
         let blocks_written = stats.compiled_blocks + stats.cleared_air;
-        let ops_used = ops_counter.load(Ordering::Relaxed);
+        let ops_used = ops_counter
+            .load(Ordering::Relaxed)
+            .saturating_add(native_steps_used);
         let elapsed_ms = started_at.elapsed().as_millis() as u64;
         return Ok((
             EvalSculptReport {
@@ -1400,7 +1559,9 @@ pub fn op_eval_sculpt(
         None
     };
     let dirty_chunks = dirty.len();
-    let ops_used = ops_counter.load(Ordering::Relaxed);
+    let ops_used = ops_counter
+        .load(Ordering::Relaxed)
+        .saturating_add(native_steps_used);
     let elapsed_ms = started_at.elapsed().as_millis() as u64;
 
     Ok((
@@ -1682,5 +1843,61 @@ mod tests {
         );
         // Verify named part was registered
         assert!(world.parts.contains_key("custom_dsl_pavilion"));
+    }
+
+    #[test]
+    fn test_rhai_fill_overflow_and_native_loop_budgets_enforced() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let w = Arc::new(crate::lock_order::WorldRwLock::new(
+            World::new_with_auto_mc_jar(&assets, false),
+        ));
+
+        // 1. i64 wraparound / huge fill() must be rejected immediately with RHAI_BLOCK_BUDGET (never overflows!)
+        let err_fill = op_eval_sculpt(
+            &w,
+            &json!({
+                "code": "fill(0, 0, 0, 10000000, 10000000, 10000000, \"minecraft:stone\");",
+                "deterministic": true,
+                "max_blocks": 5000
+            }),
+            None,
+        )
+        .expect_err("huge fill() must fail block budget without i64 overflow");
+        assert!(
+            err_fill.contains("RHAI_BLOCK_BUDGET"),
+            "expected RHAI_BLOCK_BUDGET, got: {err_fill}"
+        );
+
+        // 2. Native loft_y() loop MUST be accounted against max_operations (never bypasses budget!)
+        let err_loft = op_eval_sculpt(
+            &w,
+            &json!({
+                "code": "loft_y(0, 0, 0, 96, 96, 256, 96, 96, 0, false, \"minecraft:stone\");",
+                "deterministic": true,
+                "max_operations": 50_000,
+                "max_blocks": 4_000_000
+            }),
+            None,
+        )
+        .expect_err("massive native loft_y() must abort under max_operations");
+        assert!(
+            err_loft.contains("RHAI_MAX_OPERATIONS") || err_loft.contains("RHAI_BLOCK_BUDGET"),
+            "expected budget abort for massive loft_y(), got: {err_loft}"
+        );
+
+        // 3. polygon_fill() with > 256 vertices must be rejected immediately
+        let err_poly = op_eval_sculpt(
+            &w,
+            &json!({
+                "code": "let pts = []; for i in 0..300 { pts.push([i, 0]); } polygon_fill(64, pts, \"minecraft:stone\");",
+                "deterministic": true
+            }),
+            None,
+        )
+        .expect_err("polygon_fill with >256 vertices must fail");
+        assert!(
+            err_poly.contains("RHAI_BLOCK_BUDGET") && err_poly.contains("256"),
+            "expected 256-vertex cap error, got: {err_poly}"
+        );
     }
 }

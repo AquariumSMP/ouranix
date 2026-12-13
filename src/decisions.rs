@@ -900,30 +900,9 @@ pub fn run_ask_decision(
     Ok((rec, resp))
 }
 
-/// Generate a one-time 256-bit hex approval token bound to `(decision_id, world_revision)`
-/// using OS CSPRNG entropy (`RandomState` draws fresh OS randomness per round).
-fn mint_one_time_approval_token(decision_id: &str, world_revision: u64) -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id();
-    let mut out = String::with_capacity(68);
-    out.push_str("apr_");
-    for round in 0u64..4 {
-        let mut h = RandomState::new().build_hasher();
-        h.write_u64(round);
-        h.write_u128(nanos);
-        h.write_u32(pid);
-        h.write_u64(world_revision);
-        h.write(decision_id.as_bytes());
-        out.push_str(&format!("{:016x}", h.finish()));
-    }
-    out
+/// Generate a one-time 256-bit cryptographically secure approval token via `ring::rand::SystemRandom`.
+fn mint_one_time_approval_token(_decision_id: &str, _world_revision: u64) -> String {
+    format!("apr_{}", crate::server::csprng_hex(32))
 }
 
 /// Constant-time byte comparison to prevent timing side channels on one-time approval tokens.

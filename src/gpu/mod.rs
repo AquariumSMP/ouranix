@@ -7,8 +7,8 @@ use rayon::prelude::*;
 use serde::Serialize;
 use std::io::Cursor;
 use std::path::Path;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use wgpu::util::DeviceExt;
 
 #[derive(Debug, Clone, Serialize)]
@@ -247,6 +247,66 @@ struct GpuAtlasState {
     atlas_px: u32,
 }
 
+const MAX_CACHED_WORLDS_VRAM: usize = 8;
+const MAX_TOTAL_VRAM_CACHE_BYTES: usize = 512 * 1024 * 1024;
+
+#[derive(Default)]
+struct WorldVramCache {
+    /// LRU-ordered immutable VRAM snapshots (most recently used at back).
+    /// Readers receive an owned `Arc<CachedWorldVram>` and immediately release the cache lock,
+    /// eliminating global multi-world serialization during VRAM upload and compute dispatch.
+    entries: Vec<Arc<CachedWorldVram>>,
+    /// Incremented whenever the live texture atlas reloads so stale in-flight uploads are skipped.
+    atlas_gen: u64,
+}
+
+impl WorldVramCache {
+    fn lookup_hit(
+        &mut self,
+        wkey: u64,
+        revision: u64,
+        chunk_count: usize,
+        non_air_total: usize,
+    ) -> Option<Arc<CachedWorldVram>> {
+        let pos = self.entries.iter().position(|c| {
+            c.world_key == wkey
+                && c.revision == revision
+                && c.chunk_count == chunk_count
+                && c.non_air_total == non_air_total
+        })?;
+        let hit = self.entries.remove(pos);
+        self.entries.push(hit.clone());
+        Some(hit)
+    }
+
+    fn insert_if_fresh(&mut self, expected_atlas_gen: u64, entry: Arc<CachedWorldVram>) {
+        if self.atlas_gen != expected_atlas_gen {
+            return;
+        }
+        // Replace any older revision of the same world_key
+        self.entries.retain(|c| c.world_key != entry.world_key);
+        self.entries.push(entry);
+        // Evict oldest LRU entries when exceeding slot count or VRAM soft budget (keep newest entry)
+        while self.entries.len() > MAX_CACHED_WORLDS_VRAM {
+            self.entries.remove(0);
+        }
+        while self.entries.len() > 1
+            && self.entries.iter().map(|c| c.vram_bytes).sum::<usize>() > MAX_TOTAL_VRAM_CACHE_BYTES
+        {
+            self.entries.remove(0);
+        }
+    }
+
+    fn clear_for_atlas_reload(&mut self) {
+        self.atlas_gen = self.atlas_gen.wrapping_add(1);
+        self.entries.clear();
+    }
+
+    fn total_vram_bytes(&self) -> usize {
+        self.entries.iter().map(|c| c.vram_bytes).sum()
+    }
+}
+
 struct GpuEngine {
     info_name: String,
     info_backend: String,
@@ -265,8 +325,8 @@ struct GpuEngine {
     terrain_pipeline: wgpu::ComputePipeline,
     erosion_bgl: wgpu::BindGroupLayout,
     erosion_pipeline: wgpu::ComputePipeline,
-    // Cached VRAM world snapshot (eliminates redundant uploads across multi-angle captures & minimaps!)
-    world_cache: Mutex<Option<CachedWorldVram>>,
+    // Multi-world LRU VRAM snapshot cache (uploads & compute run off-lock via Arc<CachedWorldVram>!)
+    world_cache: Mutex<WorldVramCache>,
     raycast_count: AtomicU64,
     terrain_count: AtomicU64,
     erosion_count: AtomicU64,
@@ -423,12 +483,7 @@ pub fn patch_gpu_atlas_tiles(patches: &[(u16, &[u8])]) {
 fn status_from_opt(eng_opt: Option<&GpuEngine>) -> GpuStatus {
     match eng_opt {
         Some(e) => {
-            let vram_mb = e
-                .world_cache
-                .lock()
-                .as_ref()
-                .map(|c| c.vram_bytes as f64 / (1024.0 * 1024.0))
-                .unwrap_or(0.0);
+            let vram_mb = e.world_cache.lock().total_vram_bytes() as f64 / (1024.0 * 1024.0);
             GpuStatus {
                 enabled: true,
                 renderer: "gpu_wgpu".to_string(),
@@ -708,7 +763,7 @@ fn try_create_gpu_engine(assets_dir: &Path) -> Option<GpuEngine> {
         terrain_pipeline,
         erosion_bgl,
         erosion_pipeline,
-        world_cache: Mutex::new(None),
+        world_cache: Mutex::new(WorldVramCache::default()),
         raycast_count: AtomicU64::new(0),
         terrain_count: AtomicU64::new(0),
         erosion_count: AtomicU64::new(0),
@@ -744,26 +799,22 @@ impl GpuEngine {
             g.tile_px = tile_px;
             g.atlas_px = atlas_px;
         }
-        *self.world_cache.lock() = None; // Force re-upload of refreshed palette tile indices on next capture
+        self.world_cache.lock().clear_for_atlas_reload(); // Force re-upload of refreshed palette tile indices on next capture
     }
 
     /// Ensure this World's exact revision is resident in VRAM (0 bytes uploaded on cache hit!).
-    fn ensure_world_uploaded(
-        &self,
-        world: &World,
-    ) -> Option<parking_lot::MutexGuard<'_, Option<CachedWorldVram>>> {
+    /// Never holds `world_cache` during CPU packing, VRAM buffer creation, or GPU dispatch!
+    fn ensure_world_uploaded(&self, world: &World) -> Option<Arc<CachedWorldVram>> {
         let wkey = world.uid;
         let chunk_count = world.chunks.len();
         let non_air_total: usize = world.chunks.values().map(|c| c.non_air).sum();
-        let mut guard = self.world_cache.lock();
-        if let Some(ref c) = *guard
-            && c.world_key == wkey
-            && c.revision == world.revision
-            && c.chunk_count == chunk_count
-            && c.non_air_total == non_air_total
-        {
-            return Some(guard);
-        }
+        let start_atlas_gen = {
+            let mut cache = self.world_cache.lock();
+            if let Some(hit) = cache.lookup_hit(wkey, world.revision, chunk_count, non_air_total) {
+                return Some(hit);
+            }
+            cache.atlas_gen
+        };
 
         // Compute tight bounding section grid of non-empty sections
         let mut min_cx = i32::MAX;
@@ -1041,7 +1092,7 @@ impl GpuEngine {
             + section_blocks.len() * 4
             + palette_gpu.len() * std::mem::size_of::<GpuBlockVis>()
             + custom_boxes_gpu.len() * std::mem::size_of::<GpuModelBox>();
-        *guard = Some(CachedWorldVram {
+        let uploaded = Arc::new(CachedWorldVram {
             world_key: wkey,
             revision: world.revision,
             chunk_count,
@@ -1058,7 +1109,10 @@ impl GpuEngine {
             custom_boxes_buf,
             vram_bytes,
         });
-        Some(guard)
+        self.world_cache
+            .lock()
+            .insert_if_fresh(start_atlas_gen, uploaded.clone());
+        Some(uploaded)
     }
 
     fn readback_buffer(&self, src: &wgpu::Buffer, size_bytes: u64) -> Option<Vec<u8>> {
@@ -1237,8 +1291,7 @@ pub fn gpu_render_camera_rgba_ex(
     };
     let fog_start = max_dist * 0.72;
 
-    let guard = eng.ensure_world_uploaded(world)?;
-    let cache = guard.as_ref()?;
+    let cache = eng.ensure_world_uploaded(world)?;
 
     let collected_lights =
         crate::raycast::collect_emissive_lights(world, look_at, clip_y, MAX_GPU_LIGHTS);
@@ -1475,7 +1528,7 @@ pub fn gpu_render_camera_rgba_ex(
         ty0 += th;
     }
     drop(atlas_guard);
-    drop(guard);
+    drop(cache);
 
     eng.raycast_count.fetch_add(1, Ordering::Relaxed);
     if use_hdr_bloom {
@@ -1724,8 +1777,7 @@ pub fn gpu_render_minimap_png(world: &World, size: u32) -> Option<(Vec<u8>, [i32
         (cx - span / 2, cx + span / 2, cz - span / 2, cz + span / 2)
     };
 
-    let guard = eng.ensure_world_uploaded(world)?;
-    let cache = guard.as_ref()?;
+    let cache = eng.ensure_world_uploaded(world)?;
 
     let uniforms = MinimapUniforms {
         grid_min: [cache.min_cx, cache.min_sy, cache.min_cz, world.max_y_limit],
@@ -1789,7 +1841,7 @@ pub fn gpu_render_minimap_png(world: &World, size: u32) -> Option<(Vec<u8>, [i32
         cpass.dispatch_workgroups(sz.div_ceil(16), sz.div_ceil(16), 1);
     }
     eng.queue.submit(Some(enc.finish()));
-    drop(guard);
+    drop(cache);
 
     let rgba_raw = eng.readback_buffer(&out_buf, out_bytes)?;
     eng.minimap_count.fetch_add(1, Ordering::Relaxed);
@@ -2166,5 +2218,35 @@ mod tests {
             st.enabled
         );
         assert_eq!(&png[0..4], b"\x89PNG");
+    }
+
+    #[test]
+    fn test_multi_world_gpu_vram_cache_retains_multiple_worlds_without_thrashing() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let _ = init_gpu(&assets, true);
+        let Some(Some(eng)) = GPU_SINGLETON.get() else {
+            return; // Headless CI without GPU adapter -> skip VRAM upload check
+        };
+        let mut w1 = World::new_with_auto_mc_jar(&assets, false);
+        let mut w2 = World::new_with_auto_mc_jar(&assets, false);
+        let stone1 = w1.palette.get_or_insert("stone");
+        let gold2 = w2.palette.get_or_insert("gold_block");
+        w1.set_id(0, 64, 0, stone1);
+        w2.set_id(0, 64, 0, gold2);
+
+        let c1a = eng.ensure_world_uploaded(&w1).expect("upload w1");
+        let c2a = eng.ensure_world_uploaded(&w2).expect("upload w2");
+        let c1b = eng.ensure_world_uploaded(&w1).expect("cache hit w1");
+        let c2b = eng.ensure_world_uploaded(&w2).expect("cache hit w2");
+        // Both worlds must stay resident simultaneously (exact same Arc pointers on re-fetch!)
+        assert!(
+            Arc::ptr_eq(&c1a, &c1b),
+            "w1 must stay cached after uploading w2"
+        );
+        assert!(
+            Arc::ptr_eq(&c2a, &c2b),
+            "w2 must stay cached after re-hitting w1"
+        );
+        assert_ne!(c1a.world_key, c2a.world_key);
     }
 }

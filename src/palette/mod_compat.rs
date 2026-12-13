@@ -22,13 +22,13 @@ impl Palette {
                     shape_kind,
                 }
             }
-            "slab" => match extract_prop(full_spec, "type")
-                .or_else(|| extract_prop(full_spec, "half"))
-            {
-                Some("double") => BlockShape::FullCube,
-                Some("top") => BlockShape::SlabTop,
-                _ => BlockShape::SlabBottom,
-            },
+            "slab" => {
+                match extract_prop(full_spec, "type").or_else(|| extract_prop(full_spec, "half")) {
+                    Some("double") => BlockShape::FullCube,
+                    Some("top") => BlockShape::SlabTop,
+                    _ => BlockShape::SlabBottom,
+                }
+            }
             "wall" => BlockShape::WallPost,
             "fence" => BlockShape::FencePost,
             "fence_gate" => BlockShape::FenceGate {
@@ -75,11 +75,7 @@ impl Palette {
         }
     }
 
-    pub(super) fn resolve_mod_emissive(
-        mb: &ModBlockVisual,
-        base: &str,
-        full_spec: &str,
-    ) -> bool {
+    pub(super) fn resolve_mod_emissive(mb: &ModBlockVisual, base: &str, full_spec: &str) -> bool {
         if let Some(on_v) = extract_prop(full_spec, "on").or_else(|| extract_prop(full_spec, "lit"))
         {
             return match on_v {

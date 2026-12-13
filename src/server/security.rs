@@ -10,13 +10,29 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Default TTL (seconds) for single-use browser login exchange codes minted by `POST /api/auth/exchange`.
 pub const DEFAULT_EXCHANGE_CODE_TTL_SECS: u64 = 60;
 const MAX_EXCHANGE_CODES: usize = 128;
-static EXCHANGE_NONCE_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+/// Generate `num_bytes` of cryptographically secure OS randomness via `ring::rand::SystemRandom`
+/// and return lowercase hex (`2 * num_bytes` characters). Fails closed on OS CSPRNG failure.
+pub fn csprng_hex(num_bytes: usize) -> String {
+    use ring::rand::{SecureRandom, SystemRandom};
+    use std::fmt::Write as _;
+
+    let rng = SystemRandom::new();
+    let mut buf = vec![0u8; num_bytes];
+    if rng.fill(&mut buf).is_err() {
+        panic!("OS CSPRNG (ring::rand::SystemRandom) failed to supply cryptographic entropy");
+    }
+    let mut out = String::with_capacity(num_bytes * 2);
+    for b in buf {
+        let _ = write!(&mut out, "{:02x}", b);
+    }
+    out
+}
 
 /// Bounded, short-TTL, single-use nonce store for browser first-login cookie exchange (`POST /api/auth/exchange`
 /// -> `GET /?code=<nonce>` or `POST /api/auth/session` with `{"code":"..."}`).
@@ -37,26 +53,7 @@ impl AuthExchangeStore {
     }
 
     fn generate_nonce() -> String {
-        use std::collections::hash_map::RandomState;
-        use std::hash::{BuildHasher, Hasher};
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let pid = std::process::id();
-        let seq = EXCHANGE_NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let mut out = String::with_capacity(48);
-        for round in 0u64..3 {
-            let mut h = RandomState::new().build_hasher();
-            h.write_u64(round);
-            h.write_u64(seq);
-            h.write_u128(nanos);
-            h.write_u32(pid);
-            out.push_str(&format!("{:016x}", h.finish()));
-        }
-        out
+        csprng_hex(24)
     }
 
     /// Mint a new single-use exchange code valid for `ttl_secs` (clamped to `5..=300` seconds).
@@ -840,4 +837,22 @@ pub(super) fn cors_headers_for(st: &AppState, req_headers: &HeaderMap) -> Header
         HeaderValue::from_static("Mcp-Session-Id, MCP-Protocol-Version"),
     );
     h
+}
+
+#[cfg(test)]
+mod csprng_tests {
+    use super::*;
+
+    #[test]
+    fn test_csprng_hex_entropy_and_format() {
+        let a = csprng_hex(32);
+        let b = csprng_hex(32);
+        assert_eq!(a.len(), 64);
+        assert_eq!(b.len(), 64);
+        assert!(
+            a.bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
+        assert_ne!(a, b);
+    }
 }

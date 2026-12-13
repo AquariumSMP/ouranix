@@ -1757,8 +1757,9 @@ pub(super) async fn api_library_import(
         trim_air: true,
     };
     let res = tokio::task::spawn_blocking(move || {
-        let mreg = mods_arc.read();
+        // Strict ascending lock order (CONTRIBUTING.md #3): Library (10) -> Mods (20)
         let mut lib = lib_arc.write();
+        let mreg = mods_arc.read();
         if is_zip {
             lib.import_pack_zip(&raw, Some(&mreg))
         } else {
