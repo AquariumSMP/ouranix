@@ -440,6 +440,7 @@
   .mod-block-tile:hover { background: rgba(56, 189, 248, 0.16); border-color: #38bdf8; transform: translateY(-1px); }
   .mod-sprite {
     width: 32px; height: 32px; border-radius: 4px; image-rendering: pixelated;
+    box-sizing: content-box; background-origin: content-box; background-clip: content-box;
     background-repeat: no-repeat; flex-shrink: 0; border: 1px solid rgba(255, 255, 255, 0.10);
   }
   .mod-block-label {

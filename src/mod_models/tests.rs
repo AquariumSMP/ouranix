@@ -640,6 +640,7 @@ fn test_bake_for_spec_uvlock_and_element_rotation_bounds() {
         uv_rot: 0,
         tint: false,
         cullface: 255,
+        translucent: false,
     }));
     let el = CompiledElement {
         from: [0.25, 0.0, 0.25],
@@ -693,6 +694,7 @@ fn test_check_uniform_full_cube_and_default_uv_ranges() {
             uv_rot: 0,
             tint: false,
             cullface: f as u8,
+            translucent: false,
         });
     }
     let full = CompiledElement {
@@ -945,6 +947,313 @@ fn test_inverted_lampshade_framework_open_model_and_nonsquare_hires_table_uv() {
         top_px[1] > 180 && top_px[0] < 80,
         "18x18px tabletop on 128x64 sheet must crop exact GREEN patch, got {:?}",
         top_px
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_mods);
+}
+
+#[test]
+fn test_utf8_bom_mod_lamp_composite_parent_stateful_full_cube_and_uv_alpha() {
+    use crate::mods::ModRegistry;
+    use crate::palette::BlockShape;
+    use crate::world::World;
+    use std::io::Write;
+
+    let tmp_mods = std::env::temp_dir().join(format!(
+        "ouranix_bom_lamp_test_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::create_dir_all(&tmp_mods);
+    let assets_dir = std::path::PathBuf::from("assets");
+    let mut reg = ModRegistry::init_with_auto_mc_jar(assets_dir.clone(), tmp_mods.clone(), false);
+
+    let make_png = |w: u32, h: u32, f: &dyn Fn(u32, u32) -> [u8; 4]| -> Vec<u8> {
+        let mut img = image::RgbaImage::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                img.put_pixel(x, y, image::Rgba(f(x, y)));
+            }
+        }
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut buf, image::ImageFormat::Png)
+            .unwrap();
+        buf.into_inner()
+    };
+
+    // Shared 16x16 sprite sheet:
+    // - (8..16, 1..6): opaque white glowing face
+    // - (8..16, 6..7): opaque dark grey collar
+    // - (0..2, 11..13): semi-transparent glow halo (used ONLY by lightbulb_glow!)
+    // - (2..8, 11..14): transparent padding (alpha=0)
+    let omni_png = make_png(16, 16, &|x, y| {
+        if (8..16).contains(&x) && (1..6).contains(&y) {
+            [248, 248, 248, 255]
+        } else if (0..2).contains(&x) && (11..13).contains(&y) {
+            [250, 250, 250, 128]
+        } else if (2..8).contains(&x) && (11..14).contains(&y) {
+            [0, 0, 0, 0]
+        } else {
+            [45, 45, 48, 255]
+        }
+    });
+    let dark_orange_png = make_png(16, 16, &|_, _| [57, 43, 15, 255]);
+    let bright_orange_png = make_png(16, 16, &|_, _| [220, 150, 40, 255]);
+    let gray_wood_png = make_png(16, 16, &|_, _| [160, 160, 165, 255]);
+
+    let mut jar_buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut jar_buf);
+        let opt = zip::write::SimpleFileOptions::default();
+
+        // 1) wall_lamp whose facing=down/up variant references `floorlamp.json` WITH A UTF-8 BOM!
+        zw.start_file("assets/lumix/blockstates/wall_lamp.json", opt)
+            .unwrap();
+        zw.write_all(
+            br#"{"variants":{"facing=down":{"model":"lumix:block/floorlamp","x":180},"facing=up":{"model":"lumix:block/floorlamp"},"facing=south":{"model":"lumix:block/wall_lamp"}}}"#,
+        )
+        .unwrap();
+        zw.start_file("assets/lumix/models/block/wall_lamp.json", opt)
+            .unwrap();
+        zw.write_all(
+            br##"{"parent":"block/block","textures":{"0":"lumix:block/omni"},"elements":[{"from":[4,6,0],"to":[12,10,3],"faces":{"north":{"uv":[0,0,8,4],"texture":"#0"},"south":{"uv":[8,1,16,5],"texture":"#0"},"up":{"uv":[8,1,16,4],"texture":"#0"},"down":{"uv":[8,1,16,4],"texture":"#0"},"east":{"uv":[8,1,11,5],"texture":"#0"},"west":{"uv":[8,1,11,5],"texture":"#0"}}}]}"##,
+        )
+        .unwrap();
+        zw.start_file("assets/lumix/models/block/floorlamp.json", opt)
+            .unwrap();
+        let mut bom_floorlamp = vec![0xEF, 0xBB, 0xBF];
+        bom_floorlamp.extend_from_slice(
+            br##"{"parent":"block/block","textures":{"0":"lumix:block/omni"},"elements":[{"from":[6,0,6],"to":[10,2,10],"faces":{"north":{"uv":[8,5,12,7],"texture":"#0"},"east":{"uv":[12,5,16,7],"texture":"#0"},"south":{"uv":[12,5,16,7],"texture":"#0"},"west":{"uv":[8,5,12,7],"texture":"#0"},"up":{"uv":[8,1,12,5],"texture":"#0"},"down":{"uv":[0,0,4,4],"texture":"#0"}}}]}"##,
+        );
+        zw.write_all(&bom_floorlamp).unwrap();
+
+        // 2) Broken/custom-loader `_lamp` MUST NOT hijack into vanilla BlockShape::Lantern!
+        zw.start_file("assets/lumix/blockstates/custom_lamp.json", opt)
+            .unwrap();
+        zw.write_all(br#"{"variants":{"":{"model":"lumix:block/custom_lamp"}}}"#)
+            .unwrap();
+        zw.start_file("assets/lumix/models/block/custom_lamp.json", opt)
+            .unwrap();
+        zw.write_all(
+            br#"{"loader":"custom:binary_lamp","textures":{"all":"lumix:block/bright_orange"}}"#,
+        )
+        .unwrap();
+
+        // 3) Stateful full-cube normal & inverted illuminant blocks (`on=false` vs `on=true`)
+        for name in ["illuminant_orange_block", "illuminant_orange_block_on"] {
+            zw.start_file(format!("assets/lumix/blockstates/{}.json", name), opt)
+                .unwrap();
+            zw.write_all(
+                br#"{"variants":{"on=false":{"model":"lumix:block/illuminant_orange_block"},"on=true":{"model":"lumix:block/illuminant_orange_block_on"}}}"#,
+            )
+            .unwrap();
+        }
+        zw.start_file(
+            "assets/lumix/models/block/illuminant_orange_block.json",
+            opt,
+        )
+        .unwrap();
+        zw.write_all(
+            br#"{"parent":"minecraft:block/cube_all","textures":{"all":"lumix:block/dark_orange"}}"#,
+        )
+        .unwrap();
+        zw.start_file(
+            "assets/lumix/models/block/illuminant_orange_block_on.json",
+            opt,
+        )
+        .unwrap();
+        zw.write_all(
+            br#"{"parent":"minecraft:block/cube_all","textures":{"all":"lumix:block/bright_orange"}}"#,
+        )
+        .unwrap();
+
+        // 4) forge:composite lightbulb whose children reference `parent` models (no inline `textures`)
+        zw.start_file("assets/lumix/blockstates/lightbulb.json", opt)
+            .unwrap();
+        zw.write_all(
+            br#"{"variants":{"facing=down":{"model":"lumix:block/lightbulb","x":180},"facing=up":{"model":"lumix:block/lightbulb"}}}"#,
+        )
+        .unwrap();
+        zw.start_file("assets/lumix/models/block/lightbulb.json", opt)
+            .unwrap();
+        zw.write_all(
+            br#"{"loader":"forge:composite","children":{"Solid":{"parent":"lumix:block/lightbulb_base","render_type":"minecraft:solid"},"Translucent":{"parent":"lumix:block/lightbulb_glow","render_type":"minecraft:translucent"}}}"#,
+        )
+        .unwrap();
+        zw.start_file("assets/lumix/models/block/lightbulb_base.json", opt)
+            .unwrap();
+        zw.write_all(
+            br##"{"textures":{"main":"lumix:block/omni"},"elements":[{"from":[6,0,6],"to":[10,1,10],"faces":{"up":{"uv":[8,1,12,5],"texture":"#main"},"down":{"uv":[0,0,4,4],"texture":"#main"},"north":{"uv":[0,0,4,1],"texture":"#main"},"south":{"uv":[0,0,4,1],"texture":"#main"},"east":{"uv":[0,0,4,1],"texture":"#main"},"west":{"uv":[0,0,4,1],"texture":"#main"}}},{"from":[7,1,7],"to":[9,5,9],"faces":{"up":{"uv":[8,1,10,3],"texture":"#main"},"down":{"uv":[0,0,2,2],"texture":"#main"},"north":{"uv":[8,1,10,5],"texture":"#main"},"south":{"uv":[8,1,10,5],"texture":"#main"},"east":{"uv":[8,1,10,5],"texture":"#main"},"west":{"uv":[8,1,10,5],"texture":"#main"}}}]}"##,
+        )
+        .unwrap();
+        zw.start_file("assets/lumix/models/block/lightbulb_glow.json", opt)
+            .unwrap();
+        zw.write_all(
+            br##"{"textures":{"main":"lumix:block/omni"},"elements":[{"from":[6.75,2,6.75],"to":[9.25,5.25,9.25],"faces":{"up":{"uv":[0,11,2,13],"texture":"#main"},"down":{"uv":[0,11,2,13],"texture":"#main"},"north":{"uv":[0,11,2,13],"texture":"#main"},"south":{"uv":[0,11,2,13],"texture":"#main"},"east":{"uv":[0,11,2,13],"texture":"#main"},"west":{"uv":[0,11,2,13],"texture":"#main"}}}]}"##,
+        )
+        .unwrap();
+
+        // 5) Non-emissive `light_gray_table` must NOT glow just because its name contains "light"!
+        zw.start_file("assets/lumix/blockstates/light_gray_table.json", opt)
+            .unwrap();
+        zw.write_all(br#"{"variants":{"":{"model":"lumix:block/light_gray_table"}}}"#)
+            .unwrap();
+        zw.start_file("assets/lumix/models/block/light_gray_table.json", opt)
+            .unwrap();
+        zw.write_all(
+            br#"{"parent":"minecraft:block/cube_all","textures":{"all":"lumix:block/gray_wood"}}"#,
+        )
+        .unwrap();
+
+        zw.start_file("assets/lumix/textures/block/omni.png", opt)
+            .unwrap();
+        zw.write_all(&omni_png).unwrap();
+        zw.start_file("assets/lumix/textures/block/dark_orange.png", opt)
+            .unwrap();
+        zw.write_all(&dark_orange_png).unwrap();
+        zw.start_file("assets/lumix/textures/block/bright_orange.png", opt)
+            .unwrap();
+        zw.write_all(&bright_orange_png).unwrap();
+        zw.start_file("assets/lumix/textures/block/gray_wood.png", opt)
+            .unwrap();
+        zw.write_all(&gray_wood_png).unwrap();
+        zw.finish().unwrap();
+    }
+
+    reg.import_jar_bytes(&jar_buf.into_inner(), "lumix-test.jar")
+        .expect("import lumix-test.jar");
+    let mut world = World::new(&assets_dir);
+    world.palette.sync_from_mods(&reg);
+
+    // 1) BOM floorlamp.json MUST parse -> `wall_lamp[facing=down]` has 1 ceiling box (`has_rot=true`), NOT Lantern, NOT transparent!
+    let wl_down = world.palette.get_or_insert("lumix:wall_lamp[facing=down]");
+    let wl_vis = world.palette.vis(wl_down);
+    assert_ne!(
+        wl_vis.shape,
+        BlockShape::Lantern { hanging: false },
+        "wall_lamp must NEVER fall back to vanilla BlockShape::Lantern"
+    );
+    assert!(
+        !wl_vis.transparent,
+        "wall_lamp sampling only opaque UV rects of omni.png must NOT be marked transparent"
+    );
+    assert!(wl_vis.emissive, "wall_lamp must be emissive");
+    let wl_bm = wl_vis
+        .baked_model
+        .as_ref()
+        .expect("BOM-prefixed floorlamp.json must bake cleanly for wall_lamp[facing=down]");
+    assert_eq!(wl_bm.boxes.len(), 1);
+    assert!(wl_bm.boxes[0].has_rot);
+
+    // 2) Custom-loader `_lamp` must NOT become vanilla Lantern
+    let cl_id = world.palette.get_or_insert("lumix:custom_lamp");
+    assert_eq!(world.palette.vis(cl_id).shape, BlockShape::FullCube);
+
+    // 3) Stateful full-cube illuminant blocks switch tiles & emissive by `on=true/false` and default properly for `*_on`!
+    let inv_default = world.palette.get_or_insert("lumix:illuminant_orange_block_on");
+    let inv_off = world
+        .palette
+        .get_or_insert("lumix:illuminant_orange_block_on[on=false]");
+    let norm_default = world.palette.get_or_insert("lumix:illuminant_orange_block");
+    let norm_on = world
+        .palette
+        .get_or_insert("lumix:illuminant_orange_block[on=true]");
+    let inv_def_vis = world.palette.vis(inv_default);
+    let inv_off_vis = world.palette.vis(inv_off);
+    let norm_def_vis = world.palette.vis(norm_default);
+    let norm_on_vis = world.palette.vis(norm_on);
+    assert!(inv_def_vis.baked_model.is_none() && inv_def_vis.is_full_cube);
+    assert!(inv_def_vis.emissive && norm_on_vis.emissive);
+    assert!(!inv_off_vis.emissive && !norm_def_vis.emissive);
+    assert_eq!(inv_def_vis.side_tile, norm_on_vis.side_tile);
+    assert_eq!(inv_off_vis.side_tile, norm_def_vis.side_tile);
+    assert_ne!(inv_def_vis.side_tile, inv_off_vis.side_tile);
+    let lit_px = world.palette.sample_tile(inv_def_vis.side_tile, 0.5, 0.5);
+    let off_px = world.palette.sample_tile(inv_off_vis.side_tile, 0.5, 0.5);
+    assert!(lit_px[0] > 180 && off_px[0] < 90, "lit={lit_px:?} off={off_px:?}");
+
+    // 4) forge:composite lightbulb resolves thumbnail texture from child parent AND bakes all 3 boxes (translucent glow)
+    let lb_entry = reg.blocks.get("lumix:lightbulb").expect("lightbulb registered");
+    assert_eq!(
+        reg.atlas_diagnostics().fallback_block_count,
+        0,
+        "composite parent lightbulb must not fall back to missing texture: {:?}",
+        reg.atlas_diagnostics().fallback_blocks
+    );
+    let lb_id = world.palette.get_or_insert("lumix:lightbulb[facing=down]");
+    let lb_vis = world.palette.vis(lb_id);
+    let lb_bm = lb_vis.baked_model.as_ref().expect("lightbulb must bake 3 boxes");
+    assert_eq!(lb_bm.boxes.len(), 3);
+    assert!(lb_vis.transparent, "lightbulb glow halo UV uses alpha=128 -> translucent");
+    assert_ne!(lb_entry.side_tile, 0);
+    // Per-face translucency splits opaque socket+core from translucent outer halo cleanly!
+    let translucent_boxes = lb_bm
+        .boxes
+        .iter()
+        .filter(|b| b.faces.iter().any(|f| f.present && f.translucent))
+        .count();
+    let opaque_boxes = lb_bm
+        .boxes
+        .iter()
+        .filter(|b| b.faces.iter().any(|f| f.present && !f.translucent))
+        .count();
+    assert_eq!(translucent_boxes, 1, "only outer glow halo box should be translucent");
+    assert_eq!(opaque_boxes, 2, "socket and inner core boxes must remain opaque");
+
+    // Verify chunk mesher puts socket+core into opaque pass AND halo into trans pass
+    world.set_id(4, 5, 4, lb_id);
+    let bin = crate::mesher::mesh_chunk_binary(&world, 0, 0);
+    let op_verts = u32::from_le_bytes([bin[16], bin[17], bin[18], bin[19]]);
+    let tr_verts = u32::from_le_bytes([bin[20], bin[21], bin[22], bin[23]]);
+    assert!(
+        op_verts > 0 && tr_verts > 0,
+        "composite lightbulb must emit both opaque core ({op_verts}) and translucent halo ({tr_verts}) meshes"
+    );
+
+    // Verify both GPU/default and CPU raycasters composite outer halo over inner opaque white core!
+    let bg_id = world.palette.get_or_insert("minecraft:black_concrete");
+    world.set_id(4, 5, 3, bg_id);
+    let cam = crate::gpu::CameraView {
+        cam: [4.5, 5.75, 6.2],
+        look_at: [4.5, 5.75, 4.5],
+        fov_deg: 24.0,
+        width: 160,
+        height: 120,
+        max_dist: 64.0,
+        time_of_day: "day",
+        clip_y: None,
+    };
+    let png = crate::raycast::render_camera_png(&world, &cam);
+    let img = image::load_from_memory(&png)
+        .expect("decode lightbulb raycast png")
+        .to_rgba8();
+    let center_px = img.get_pixel(img.width() / 2, img.height() / 2);
+    assert!(
+        center_px[0] > 210 && center_px[1] > 210 && center_px[2] > 210,
+        "composite lightbulb core behind translucent halo (default renderer) must render bright white, got {:?}",
+        center_px
+    );
+    let cpu_rgba = crate::raycast::render_camera_rgba_cpu_only(
+        &world,
+        &cam,
+        &crate::gpu::RenderSettings::standard(),
+    );
+    let cidx = ((60usize * 160usize) + 80usize) * 4;
+    let cpu_px = &cpu_rgba[cidx..cidx + 4];
+    assert!(
+        cpu_px[0] > 210 && cpu_px[1] > 210 && cpu_px[2] > 210,
+        "composite lightbulb core behind translucent halo (CPU renderer) must render bright white, got {:?}",
+        cpu_px
+    );
+
+    // 5) light_gray_table must NOT falsely glow
+    let tbl_id = world.palette.get_or_insert("lumix:light_gray_table");
+    assert!(
+        !world.palette.vis(tbl_id).emissive,
+        "light_gray_table must NOT be falsely marked emissive by 'light' substring"
     );
 
     let _ = std::fs::remove_dir_all(&tmp_mods);

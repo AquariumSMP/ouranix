@@ -364,8 +364,22 @@ function testMinimapTracksCameraPosition() {
   console.log('[PASS] Minimap overlay tracks camera.position (not controls.target)');
 }
 
+function testModSpriteNoAtlasBorderBleed() {
+  const css = fs.readFileSync(path.join(WEB_DIR, 'studio.css'), 'utf8');
+  const m = css.match(/\.mod-sprite\s*\{[^}]*\}/);
+  assert.ok(m, '.mod-sprite rule must exist in web/studio.css');
+  assert.ok(
+    m[0].includes('box-sizing: content-box') &&
+      m[0].includes('background-origin: content-box') &&
+      m[0].includes('background-clip: content-box'),
+    '.mod-sprite must keep content-box sizing/origin/clip so semi-transparent border never bleeds neighbor atlas tiles'
+  );
+  console.log('[PASS] .mod-sprite CSS prevents 1px neighbor-tile atlas bleed');
+}
+
 testAllJsSyntax();
 testHtmlAssetLinks();
 testCrossModuleGlobalGuards();
 testMinimapTracksCameraPosition();
+testModSpriteNoAtlasBorderBleed();
 testUiBindingsAndI18nRuntimeSmoke();

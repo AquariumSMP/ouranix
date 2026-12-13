@@ -451,11 +451,6 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                         let occ6 = [occ_yp, occ_yn, occ_xp, occ_xn, occ_zp, occ_zn];
 
                         if is_pass2_geom {
-                            let dst = if vis.transparent {
-                                &mut trans
-                            } else {
-                                &mut opaque
-                            };
                             let live_baked_opt = if let Some(cc) = copycat_be {
                                 let ckey = crate::palette::Palette::copycat_cache_key(cc);
                                 copycat_cache
@@ -510,12 +505,28 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                 let is_cross_plant = matches!(vis.shape, BlockShape::CrossPlant);
                                 let no_shadow_bit: u16 =
                                     if !baked.casts_shadow { 32u16 } else { 0u16 };
+                                let split_by_face_alpha = vis.transparent
+                                    && baked
+                                        .boxes
+                                        .iter()
+                                        .any(|b| b.faces.iter().any(|f| f.present && f.translucent));
                                 for b in &baked.boxes {
                                     for fidx in 0..6usize {
                                         let bf = b.faces[fidx];
                                         if !bf.present {
                                             continue;
                                         }
+                                        let face_dst = if split_by_face_alpha {
+                                            if bf.translucent {
+                                                &mut trans
+                                            } else {
+                                                &mut opaque
+                                            }
+                                        } else if vis.transparent {
+                                            &mut trans
+                                        } else {
+                                            &mut opaque
+                                        };
                                         if bf.cullface < 6 {
                                             let cf = bf.cullface as usize;
                                             if occ6[cf] || (vis.transparent && nb6[cf] == id) {
@@ -617,7 +628,7 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                             let vq =
                                                 (uv[1].clamp(0.0, 1.0) * 1024.0).round() as u16;
                                             push_vert16(
-                                                dst,
+                                                face_dst,
                                                 [xq, yq, zq],
                                                 [uq, vq],
                                                 bf.tile,
@@ -766,8 +777,13 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                                     as u16;
                                                 let uq = (uv[0] * 16.0).round() as u16;
                                                 let vq = (uv[1] * 16.0).round() as u16;
+                                                let shelf_dst = if vis.transparent {
+                                                    &mut trans
+                                                } else {
+                                                    &mut opaque
+                                                };
                                                 push_vert16(
-                                                    dst,
+                                                    shelf_dst,
                                                     [xq, yq, zq],
                                                     [uq, vq],
                                                     item_tile,
@@ -784,7 +800,13 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                         }
                                     }
                                 }
-                            } else if let BlockShape::Fluid { is_lava, .. } = vis.shape {
+                            } else {
+                                let dst = if vis.transparent {
+                                    &mut trans
+                                } else {
+                                    &mut opaque
+                                };
+                                if let BlockShape::Fluid { is_lava, .. } = vis.shape {
                                 let sample_nb = |dx: i32, dy: i32, dz: i32| -> (bool, bool, u8) {
                                     let nid = get_local(lxi + dx, wy + dy, lzi + dz);
                                     if nid == 0 {
@@ -1283,6 +1305,7 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                         push_sv(3);
                                     }
                                 }
+                            }
                             }
                         }
 

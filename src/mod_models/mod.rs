@@ -50,6 +50,10 @@ pub struct CompiledFace {
     pub uv_rot: u8,
     pub tint: bool,
     pub cullface: u8, // 0..5 or 255 = none
+    /// True when this specific face's sampled UV rect contains semi-transparent alpha (16..245),
+    /// enabling composite models (e.g. opaque bulb core + translucent glow shell) to split cleanly across opaque/trans passes!
+    #[serde(default)]
+    pub translucent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +112,7 @@ pub struct BakedFace {
     pub uv_rot: u8,   // 0..3
     pub tint: bool,
     pub cullface: u8, // 0..5 or 255 = none
+    pub translucent: bool,
 }
 
 impl Default for BakedFace {
@@ -119,6 +124,7 @@ impl Default for BakedFace {
             uv_rot: 0,
             tint: false,
             cullface: 255,
+            translucent: false,
         }
     }
 }

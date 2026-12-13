@@ -883,19 +883,22 @@ impl Palette {
             if let Some(mb) = self.mod_blocks.get(block_key) {
                 let shape = Self::classify_mod_shape(&mb.shape_hint, &base, &full);
                 let transparent = mb.transparent && !matches!(shape, BlockShape::CrossPlant);
+                let emissive = Self::resolve_mod_emissive(mb, &base, &full);
                 let baked = mb
                     .model_def
                     .as_ref()
                     .and_then(|d| {
-                        d.bake_for_spec(
-                            &full,
-                            &mb.properties,
-                            transparent,
-                            mb.emissive,
-                            mb.has_cutout,
-                        )
+                        d.bake_for_spec(&full, &mb.properties, transparent, emissive, mb.has_cutout)
                     })
                     .map(Arc::new);
+                let (top_tile, side_tile, bottom_tile) = if baked.is_none()
+                    && let Some(ref d) = mb.model_def
+                    && let Some(tiles) = d.resolve_uniform_cube_tiles(&full, &mb.properties)
+                {
+                    tiles
+                } else {
+                    (mb.top_tile, mb.side_tile, mb.bottom_tile)
+                };
                 let is_full = match &baked {
                     Some(bm) => bm.is_opaque_full_cube,
                     None => shape == BlockShape::FullCube && !transparent && !mb.has_cutout,
@@ -904,12 +907,12 @@ impl Palette {
                 BlockVisual {
                     full_spec: full.clone(),
                     base_name: base.clone(),
-                    top_tile: mb.top_tile,
-                    side_tile: mb.side_tile,
-                    bottom_tile: mb.bottom_tile,
+                    top_tile,
+                    side_tile,
+                    bottom_tile,
                     rgb: mb.rgb,
                     transparent,
-                    emissive: mb.emissive,
+                    emissive,
                     is_water: false,
                     is_waterlogged,
                     shape,

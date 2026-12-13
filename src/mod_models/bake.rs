@@ -185,6 +185,7 @@ pub(super) fn bake_element(el: &CompiledElement, mref: ModelRefTransform) -> Bak
             uv_rot,
             tint: cf.tint,
             cullface: cull,
+            translucent: cf.translucent,
         };
     }
 
@@ -281,7 +282,17 @@ pub(super) fn eval_when(
     }
 }
 
-pub(super) fn is_preferred_default_val(v: &str) -> bool {
+pub(super) fn block_local_from_spec(full_spec: &str) -> &str {
+    let base = full_spec.split('[').next().unwrap_or(full_spec);
+    base.split_once(':').map(|(_, r)| r).unwrap_or(base)
+}
+
+pub(super) fn is_preferred_default_val_for(block_local: &str, key: &str, v: &str) -> bool {
+    if (key == "on" || key == "lit")
+        && (block_local.ends_with("_on") || block_local.ends_with("_lit"))
+    {
+        return v == "true";
+    }
     matches!(
         v,
         "bottom"
@@ -301,23 +312,19 @@ pub(super) fn is_preferred_default_val(v: &str) -> bool {
 }
 
 impl ModBlockModelDef {
-    /// Bake the exact `BakedBlockModel` for a specific blockstate `full_spec` (e.g. `"mod:chair[facing=east]"`).
-    /// Returns `None` if this state resolves to a plain uniform FullCube (fast-path Greedy Meshing) or has no boxes.
-    pub fn bake_for_spec(
+    fn select_transforms(
         &self,
         full_spec: &str,
         declared_props: &BTreeMap<String, Vec<String>>,
-        transparent: bool,
-        emissive: bool,
-        has_cutout: bool,
-    ) -> Option<BakedBlockModel> {
+    ) -> Vec<ModelRefTransform> {
         let spec_props = parse_spec_props(full_spec);
+        let block_local = block_local_from_spec(full_spec);
         let mut chosen: Vec<ModelRefTransform> = Vec::new();
 
         match &self.rule {
             BlockstateRule::Variants(rules) => {
                 if rules.is_empty() {
-                    return None;
+                    return chosen;
                 }
                 let mut best_idx: Option<usize> = None;
                 let mut best_score: i32 = i32::MIN;
@@ -332,7 +339,7 @@ impl ModBlockModelDef {
                             } else {
                                 mismatches += 1;
                             }
-                        } else if is_preferred_default_val(pv) {
+                        } else if is_preferred_default_val_for(block_local, pk, pv) {
                             default_bonus += 1;
                         }
                     }
@@ -356,6 +363,51 @@ impl ModBlockModelDef {
                 }
             }
         }
+        chosen
+    }
+
+    /// When a stateful mod block resolves to a single unrotated uniform full cube (e.g., `on=true` vs `on=false`
+    /// lit/unlit lamp blocks), extract that exact state's `(top_tile, side_tile, bottom_tile)` so Pass 1 Greedy
+    /// Meshing renders the exact per-state texture at full speed!
+    pub fn resolve_uniform_cube_tiles(
+        &self,
+        full_spec: &str,
+        declared_props: &BTreeMap<String, Vec<String>>,
+    ) -> Option<(u16, u16, u16)> {
+        let chosen = self.select_transforms(full_spec, declared_props);
+        if chosen.len() != 1 {
+            return None;
+        }
+        let mref = chosen[0];
+        if mref.rot_x != 0 || mref.rot_y != 0 {
+            return None;
+        }
+        let cm = self.models.get(mref.model_idx)?;
+        if !cm.is_uniform_full_cube {
+            return None;
+        }
+        let el = cm.elements.first()?;
+        let top = el.faces[FACE_UP]?.tile;
+        let bot = el.faces[FACE_DOWN]?.tile;
+        let side = el.faces[FACE_NORTH]
+            .or(el.faces[FACE_SOUTH])
+            .or(el.faces[FACE_EAST])
+            .or(el.faces[FACE_WEST])?
+            .tile;
+        Some((top, side, bot))
+    }
+
+    /// Bake the exact `BakedBlockModel` for a specific blockstate `full_spec` (e.g. `"mod:chair[facing=east]"`).
+    /// Returns `None` if this state resolves to a plain uniform FullCube (fast-path Greedy Meshing) or has no boxes.
+    pub fn bake_for_spec(
+        &self,
+        full_spec: &str,
+        declared_props: &BTreeMap<String, Vec<String>>,
+        transparent: bool,
+        emissive: bool,
+        has_cutout: bool,
+    ) -> Option<BakedBlockModel> {
+        let chosen = self.select_transforms(full_spec, declared_props);
 
         if chosen.is_empty() {
             return None;

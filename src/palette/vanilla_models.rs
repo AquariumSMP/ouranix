@@ -74,6 +74,7 @@ pub(super) fn build_vanilla_baked_model(
             uv_rot: 0,
             tint: false,
             cullface: 255,
+            translucent: false,
         }
     };
     let mk_face = |uv: [f32; 4]| -> BakedFace { mk_face_tile(tile, uv) };

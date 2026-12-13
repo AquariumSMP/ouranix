@@ -994,6 +994,7 @@ pub fn build_custom_head_baked_model(
             uv_rot: 0,
             tint: false,
             cullface: 255,
+            translucent: false,
         }
     };
     let mk_face = |tile: u16| -> BakedFace { mk_face_uv(tile, 0.0, 0.0, 1.0, 1.0) };

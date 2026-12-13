@@ -290,9 +290,25 @@ pub fn render_camera_rgba_cpu_only(
                             None
                         };
                         let active_baked = live_baked_holder.as_ref().or(vis.baked_model.as_ref());
+                        let mut sub_t = cur_t.max(0.0);
+                        let max_sub_layers = if active_baked.is_some() && vis.transparent {
+                            4usize
+                        } else {
+                            1usize
+                        };
+                        for sub_layer in 0..max_sub_layers {
                         let resolved_hit: Option<ResolvedRayHit> = if let Some(baked) = active_baked {
                             let local_o = [ox - ix as f32, oy - iy as f32, oz - iz as f32];
-                            intersect_custom_model_cpu(world, baked, local_o, rd, cur_t.max(0.0), next_t + 1e-4).map(|ch| {
+                            intersect_custom_model_cpu(
+                                world,
+                                baked,
+                                local_o,
+                                rd,
+                                sub_t,
+                                next_t + 1e-4,
+                                sub_layer > 0,
+                            )
+                            .map(|ch| {
                                 (ch.t, ch.axis, ch.sgn, ch.tex, shade_from_normal_cpu(ch.nrm), ch.nrm, ch.tint)
                             })
                         } else if let BlockShape::Fluid { is_lava, .. } = vis.shape {
@@ -424,7 +440,7 @@ pub fn render_camera_rgba_cpu_only(
                         };
 
                         // Pillar 2: translucent static water volume inside `waterlogged=true` blocks (CPU fallback 1:1 with GPU)!
-                        if vis.is_waterlogged {
+                        if sub_layer == 0 && vis.is_waterlogged {
                             let above_is_w = if clip_y.is_some_and(|cy| iy + 1 > cy) {
                                 false
                             } else {
@@ -655,6 +671,17 @@ pub fn render_camera_rgba_cpu_only(
                                 acc_rgb[2] += col_rgb[2] * alpha * rem;
                                 acc_alpha += alpha * rem;
                             }
+                            if !vis.transparent
+                                || active_baked.is_none()
+                                || acc_alpha >= 0.99
+                                || hit_t >= next_t - 1e-4
+                            {
+                                break;
+                            }
+                            sub_t = hit_t + 1e-3;
+                        } else {
+                            break;
+                        }
                         }
                     }
                     prev_id = id;

@@ -7,10 +7,6 @@ use std::sync::Arc;
 
 impl Palette {
     pub(super) fn classify_mod_shape(hint: &str, base: &str, full_spec: &str) -> BlockShape {
-        let inferred = classify_shape(base, full_spec);
-        if inferred != BlockShape::FullCube {
-            return inferred;
-        }
         match hint {
             "stairs" => {
                 let shape_kind = match extract_prop(full_spec, "shape") {
@@ -26,7 +22,9 @@ impl Palette {
                     shape_kind,
                 }
             }
-            "slab" => match extract_prop(full_spec, "type") {
+            "slab" => match extract_prop(full_spec, "type")
+                .or_else(|| extract_prop(full_spec, "half"))
+            {
                 Some("double") => BlockShape::FullCube,
                 Some("top") => BlockShape::SlabTop,
                 _ => BlockShape::SlabBottom,
@@ -70,8 +68,30 @@ impl Palette {
             },
             "bed" => BlockShape::Bed,
             "cross_plant" => BlockShape::CrossPlant,
-            _ => BlockShape::FullCube,
+            // Verified full cubes or custom 3D mod props (`decor`/`furniture`/`beam`/`pipe`/`panel`) MUST NOT
+            // be hijacked into vanilla sub-block shapes (like `BlockShape::Lantern`) by name heuristics!
+            "full_cube" | "decor" | "furniture" | "beam" | "pipe" | "panel" => BlockShape::FullCube,
+            _ => classify_shape(base, full_spec),
         }
+    }
+
+    pub(super) fn resolve_mod_emissive(
+        mb: &ModBlockVisual,
+        base: &str,
+        full_spec: &str,
+    ) -> bool {
+        if let Some(on_v) = extract_prop(full_spec, "on").or_else(|| extract_prop(full_spec, "lit"))
+        {
+            return match on_v {
+                "false" => false,
+                "true" => mb.emissive,
+                _ => mb.emissive,
+            };
+        }
+        if mb.emissive && (mb.properties.contains_key("on") || mb.properties.contains_key("lit")) {
+            return base.ends_with("_on") || base.ends_with("_lit");
+        }
+        mb.emissive
     }
 
     /// Synchronize dynamically imported Mod JAR textures & block metadata into this World's Palette (O(1) Arc atlas swap!).
@@ -232,6 +252,7 @@ impl Palette {
                     let shape =
                         Self::classify_mod_shape(&mb.shape_hint, &vis.base_name, &vis.full_spec);
                     let transparent = mb.transparent && !matches!(shape, BlockShape::CrossPlant);
+                    let emissive = Self::resolve_mod_emissive(mb, &vis.base_name, &vis.full_spec);
                     let baked = mb
                         .model_def
                         .as_ref()
@@ -240,23 +261,32 @@ impl Palette {
                                 &vis.full_spec,
                                 &mb.properties,
                                 transparent,
-                                mb.emissive,
+                                emissive,
                                 mb.has_cutout,
                             )
                         })
                         .map(Arc::new);
+                    let (top_tile, side_tile, bottom_tile) = if baked.is_none()
+                        && let Some(ref d) = mb.model_def
+                        && let Some(tiles) =
+                            d.resolve_uniform_cube_tiles(&vis.full_spec, &mb.properties)
+                    {
+                        tiles
+                    } else {
+                        (mb.top_tile, mb.side_tile, mb.bottom_tile)
+                    };
                     let is_full = match &baked {
                         Some(bm) => bm.is_opaque_full_cube,
                         None => shape == BlockShape::FullCube && !transparent && !mb.has_cutout,
                     };
                     let live_mod_conn =
                         Self::classify_live_mod_conn(&vis.full_spec, &vis.base_name, mb);
-                    vis.top_tile = mb.top_tile;
-                    vis.side_tile = mb.side_tile;
-                    vis.bottom_tile = mb.bottom_tile;
+                    vis.top_tile = top_tile;
+                    vis.side_tile = side_tile;
+                    vis.bottom_tile = bottom_tile;
                     vis.rgb = mb.rgb;
                     vis.transparent = transparent;
-                    vis.emissive = mb.emissive;
+                    vis.emissive = emissive;
                     vis.shape = shape;
                     vis.is_full_cube = is_full;
                     vis.baked_model = baked;
@@ -708,6 +738,7 @@ impl Palette {
             uv_rot: 0,
             tint: false,
             cullface: 255,
+            translucent: false,
         };
         let faces = [
             make_face(tiles.0, [x0, z0, x1, z1]),             // +Y Up

@@ -82,9 +82,19 @@ pub struct RegisteredCustomHead {
     pub hat_masks: Option<[u64; 6]>,
 }
 
-const MOD_CACHE_SCHEMA_VERSION: u32 = 3;
-const MOD_CACHE_INDEX_FILE: &str = ".ouranix_mod_cache_v3.json";
-const MOD_CACHE_TILES_FILE: &str = ".ouranix_mod_tiles_v3.bin";
+const MOD_CACHE_SCHEMA_VERSION: u32 = 4;
+const MOD_CACHE_INDEX_FILE: &str = ".ouranix_mod_cache_v4.json";
+const MOD_CACHE_TILES_FILE: &str = ".ouranix_mod_tiles_v4.bin";
+
+#[inline]
+fn strip_utf8_bom_str(s: &str) -> &str {
+    s.strip_prefix('\u{feff}').unwrap_or(s)
+}
+
+#[inline]
+fn strip_utf8_bom_bytes(b: &[u8]) -> &[u8] {
+    b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(b)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct ModJarFingerprint {
@@ -230,9 +240,9 @@ fn sanitize_jar_filename(raw: &str) -> String {
 }
 
 /// Decode arbitrary mod PNG texture bytes into a crisp 16×16 RGBA tile (crops animated strip top frame when `.mcmeta`
-/// is present or 16px-wide strip; preserves non-animated `>=32px` UV sprite sheets for crisp sub-tile cropping!).
-/// Returns `(tile_1024, avg_rgb, has_cutout, has_semi_trans, hi_res_img_opt)`.
-type DecodedModTile = ([u8; 1024], [u8; 3], bool, bool, Option<image::RgbaImage>);
+/// is present or 16px-wide strip; preserves decoded RGBA frame for UV-rect alpha inspection and `>=32px` sub-tile cropping!).
+/// Returns `(tile_1024, avg_rgb, has_cutout, has_semi_trans, decoded_img)`.
+type DecodedModTile = ([u8; 1024], [u8; 3], bool, bool, image::RgbaImage);
 
 fn decode_mod_png_tile(bytes: &[u8], is_icon: bool, has_mcmeta: bool) -> Option<DecodedModTile> {
     let img = crate::io_guard::decode_image_texture(bytes)
@@ -249,13 +259,8 @@ fn decode_mod_png_tile(bytes: &[u8], is_icon: bool, has_mcmeta: bool) -> Option<
         img
     };
     let (cw, ch) = cropped.dimensions();
-    let hi_res = if !is_icon && (cw >= 32 || ch >= 32) && cw <= 1024 && ch <= 1024 {
-        Some(cropped.clone())
-    } else {
-        None
-    };
     let resized = if (cw, ch) == (16, 16) {
-        cropped
+        cropped.clone()
     } else {
         let filt = if is_icon && cw >= 32 {
             image::imageops::FilterType::Triangle
@@ -269,7 +274,40 @@ fn decode_mod_png_tile(bytes: &[u8], is_icon: bool, has_mcmeta: bool) -> Option<
     tile.copy_from_slice(&raw[..1024]);
 
     let (rgb, has_cutout, has_semi_trans) = analyze_tile_rgba(&tile);
-    Some((tile, rgb, has_cutout, has_semi_trans, hi_res))
+    Some((tile, rgb, has_cutout, has_semi_trans, cropped))
+}
+
+/// Inspect alpha strictly within a face's normalized UV rectangle `[u0, v0, u1, v1]` inside a decoded
+/// mod texture (16×16 or hi-res sprite sheet) so unused transparent padding or another model's
+/// translucent region on a shared sheet never misclassifies an opaque fixture!
+fn analyze_rgba_uv_rect(img: &image::RgbaImage, uv: [f32; 4]) -> (bool, bool) {
+    let u_min = uv[0].min(uv[2]);
+    let u_max = uv[0].max(uv[2]);
+    let v_min = uv[1].min(uv[3]);
+    let v_max = uv[1].max(uv[3]);
+    let Some((x0, y0, x1, y1)) = hi_res_subtile_pixel_rect(img, u_min, v_min, u_max, v_max) else {
+        return (false, false);
+    };
+    let mut total = 0u64;
+    let mut low_alpha_cnt = 0u64;
+    let mut semi_alpha_cnt = 0u64;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let a = img.get_pixel(px, py)[3];
+            total += 1;
+            if a < 32 {
+                low_alpha_cnt += 1;
+            } else if a <= 235 {
+                semi_alpha_cnt += 1;
+            }
+        }
+    }
+    if total == 0 {
+        return (false, false);
+    }
+    let has_cutout = low_alpha_cnt * 32 >= total;
+    let has_semi_trans = semi_alpha_cnt * 16 >= total;
+    (has_cutout, has_semi_trans)
 }
 
 fn analyze_tile_rgba(tile: &[u8; 1024]) -> ([u8; 3], bool, bool) {
@@ -471,9 +509,12 @@ fn normalize_res_loc(raw: &str, default_ns: &str) -> (String, String) {
 /// Parse valid blockstate properties & default model reference from MC blockstate JSON.
 type ParsedBlockstate = (BTreeMap<String, Vec<String>>, Option<(String, String)>);
 
-fn parse_blockstate_json(val: &Value, default_ns: &str) -> ParsedBlockstate {
+fn parse_blockstate_json(val: &Value, default_ns: &str, local: &str) -> ParsedBlockstate {
     let mut prop_sets: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut first_model: Option<(String, String)> = None;
+    let mut first_model_priority: i32 = i32::MIN;
+    let prefer_lit_default = local.ends_with("_on") || local.ends_with("_lit");
+    let local_model_suffix = format!("/{}", local);
 
     let extract_model = |v: &Value| -> Option<(String, String)> {
         if let Some(m) = v.get("model").and_then(|x| x.as_str()) {
@@ -490,17 +531,33 @@ fn parse_blockstate_json(val: &Value, default_ns: &str) -> ParsedBlockstate {
     };
 
     if let Some(vars) = val.get("variants").and_then(|v| v.as_object()) {
-        // Prefer empty "" or "facing=north" default variant for visual model lookup
-        if let Some(v0) = vars.get("") {
-            first_model = extract_model(v0);
+        // Prefer exact canonical variant: empty "", model matching `block/<local>`, `on=true`/`lit=true` for `*_on`/`*_lit` inverted lamps, or `facing=north`
+        if let Some(v0) = vars.get("")
+            && let Some(m) = extract_model(v0)
+        {
+            first_model = Some(m);
+            first_model_priority = 50;
         }
         for (k, v) in vars {
-            if (first_model.is_none()
-                || k == "facing=north"
-                || k.contains("half=bottom,shape=straight"))
-                && let Some(m) = extract_model(v)
-            {
-                first_model = Some(m);
+            if let Some(m) = extract_model(v) {
+                let mut prio = 0i32;
+                let mp_lc = m.1.to_ascii_lowercase();
+                if mp_lc == local || mp_lc.ends_with(&local_model_suffix) {
+                    prio += 40;
+                }
+                if prefer_lit_default && (k.contains("on=true") || k.contains("lit=true")) {
+                    prio += 35;
+                } else if !prefer_lit_default && (k.contains("on=false") || k.contains("lit=false"))
+                {
+                    prio += 15;
+                }
+                if k == "facing=north" || k.contains("half=bottom,shape=straight") {
+                    prio += 20;
+                }
+                if prio > first_model_priority {
+                    first_model_priority = prio;
+                    first_model = Some(m);
+                }
             }
             if !k.is_empty() {
                 for kv in k.split(',') {
@@ -646,7 +703,10 @@ fn infer_shape_hint(
         "door".into()
     } else if local.ends_with("_trapdoor") || all_p.contains("trapdoor") {
         "trapdoor".into()
-    } else if local.ends_with("_lantern") || local.contains("chandelier") || local.contains("_lamp")
+    } else if all_p.contains("template_lantern")
+        || all_p.contains("template_hanging_lantern")
+        || (props.contains_key("hanging")
+            && (local.ends_with("_lantern") || local.contains("chandelier")))
     {
         if custom_3d_prop {
             "cross_plant".into()
@@ -675,6 +735,34 @@ fn infer_shape_hint(
     } else {
         "full_cube".into()
     }
+}
+
+fn is_emissive_mod_name(ns: &str, local: &str) -> bool {
+    if local.contains("lamp")
+        || local.contains("lantern")
+        || local.contains("chandelier")
+        || local.contains("glow")
+        || local.contains("neon")
+        || local.contains("candle")
+        || local.contains("torch")
+        || local.contains("fire")
+        || local.contains("magma")
+        || local.contains("illuminant")
+        || local.contains("lumina")
+        || local.contains("bulb")
+        || ns.contains("simplylight")
+    {
+        return true;
+    }
+    // Strip color/material adjectives (`light_gray`, `light_blue`, `light_weighted`, `lightning`) before checking `"light"`
+    // so light-gray/light-blue furniture isn't falsely treated as glowing while real `*_light` / `spotlight` fixtures are!
+    let scrubbed = local
+        .replace("light_gray", "")
+        .replace("light_grey", "")
+        .replace("light_blue", "")
+        .replace("light_weighted", "")
+        .replace("lightning", "");
+    scrubbed.contains("light")
 }
 
 fn color_bucket_matches(rgb: [u8; 3], bucket: &str) -> bool {

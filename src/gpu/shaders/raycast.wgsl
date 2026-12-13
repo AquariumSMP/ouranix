@@ -940,10 +940,12 @@ fn cm_shade_from_normal(n: vec3<f32>) -> f32 {
     return (sx * n2.x + sy * n2.y + sz * n2.z) / max(n2.x + n2.y + n2.z, 1e-5);
 }
 
-fn test_custom_model(offset: u32, count: u32, lo: vec3<f32>, rd: vec3<f32>, tmin_b: f32, tmax_b: f32) -> CustomHit {
+fn test_custom_model(offset: u32, count: u32, lo: vec3<f32>, rd: vec3<f32>, tmin_b: f32, tmax_b: f32, strict_min: bool) -> CustomHit {
     var best = CustomHit(false, tmax_b, 1u, 1.0, vec3<f32>(0.0, 1.0, 0.0), vec4<f32>(0.0), 0u);
     let max_b = arrayLength(&custom_boxes);
     let end_i = min(offset + count, max_b);
+    let min_en = select(max(tmin_b - 0.5, 0.0), max(tmin_b, 0.0), strict_min);
+    let min_ex = select(max(tmin_b - 1e-3, 0.0), max(tmin_b, 0.0), strict_min);
 
     for (var bi = offset; bi < end_i; bi = bi + 1u) {
         let bmin_r = custom_boxes[bi].bmin_rot;
@@ -1003,10 +1005,8 @@ fn test_custom_model(offset: u32, count: u32, lo: vec3<f32>, rd: vec3<f32>, tmin
                 if (t_en > t_ex) { hit = false; break; }
             }
         }
-        if (!hit || t_ex < tmin_b - 1e-3 || t_en >= best.t) { continue; }
+        if (!hit || t_ex < min_ex || t_en >= best.t) { continue; }
 
-        let min_en = max(tmin_b - 0.5, 0.0);
-        let min_ex = max(tmin_b - 1e-3, 0.0);
         for (var side_pass = 0u; side_pass < 2u; side_pass = side_pass + 1u) {
             if (inverted && side_pass == 0u) { continue; }
             let tc = select(t_ex, t_en, side_pass == 0u);
@@ -1768,6 +1768,9 @@ fn trace_cinematic_sample(
             let vis = palette[id];
             let is_trans = (vis.flags & 1u) != 0u;
             if (!(id == prev_id && is_trans)) {
+                var sub_t = max(cur_t, 0.0);
+                let max_sub_layers = select(1u, 4u, vis.custom_count > 0u && is_trans);
+                for (var sub_layer = 0u; sub_layer < max_sub_layers; sub_layer = sub_layer + 1u) {
                 var did_hit = false;
                 var hit_t = cur_t;
                 var hit_axis = last_axis;
@@ -1778,7 +1781,7 @@ fn trace_cinematic_sample(
 
                 if (vis.custom_count > 0u) {
                     let lo = o - vec3<f32>(f32(ix), f32(iy), f32(iz));
-                    let ch = test_custom_model(vis.custom_offset, vis.custom_count, lo, rd, max(cur_t, 0.0), next_t + 1e-4);
+                    let ch = test_custom_model(vis.custom_offset, vis.custom_count, lo, rd, sub_t, next_t + 1e-4, sub_layer > 0u);
                     if (ch.hit) {
                         did_hit = true;
                         hit_t = ch.t;
@@ -1863,7 +1866,7 @@ fn trace_cinematic_sample(
 
                 // Pillar 2: translucent static water volume inside `waterlogged=true` blocks!
                 let is_wl = (vis.flags & 256u) != 0u;
-                if (is_wl) {
+                if (sub_layer == 0u && is_wl) {
                     let solid_is_cutout_empty = did_hit && !is_trans && tex.a < 0.08;
                     let lo_w = o - vec3<f32>(f32(ix), f32(iy), f32(iz));
                     let wh_hit = test_waterlogged_hit(ix, iy, iz, prev_id, lo_w, rd, max(cur_t, 0.0), next_t + 1e-4);
@@ -2026,6 +2029,11 @@ fn trace_cinematic_sample(
                         acc_rgb = acc_rgb + col * alpha * rem;
                         acc_a = acc_a + alpha * rem;
                     }
+                }
+                if (!did_hit || !is_trans || vis.custom_count == 0u || acc_a >= 0.99 || hit_t >= next_t - 1e-4) {
+                    break;
+                }
+                sub_t = hit_t + 1e-3;
                 }
             }
         }
@@ -2281,6 +2289,9 @@ fn trace_standard_sample(
             let vis = palette[id];
             let is_trans = (vis.flags & 1u) != 0u;
             if (!(id == prev_id && is_trans)) {
+                var sub_t = max(cur_t, 0.0);
+                let max_sub_layers = select(1u, 4u, vis.custom_count > 0u && is_trans);
+                for (var sub_layer = 0u; sub_layer < max_sub_layers; sub_layer = sub_layer + 1u) {
                 var did_hit = false;
                 var hit_t = cur_t;
                 var hit_axis = last_axis;
@@ -2292,7 +2303,7 @@ fn trace_standard_sample(
 
                 if (vis.custom_count > 0u) {
                     let lo = o - vec3<f32>(f32(ix), f32(iy), f32(iz));
-                    let ch = test_custom_model(vis.custom_offset, vis.custom_count, lo, rd, max(cur_t, 0.0), next_t + 1e-4);
+                    let ch = test_custom_model(vis.custom_offset, vis.custom_count, lo, rd, sub_t, next_t + 1e-4, sub_layer > 0u);
                     if (ch.hit) {
                         did_hit = true;
                         hit_t = ch.t;
@@ -2385,7 +2396,7 @@ fn trace_standard_sample(
                 }
 
                 // Pillar 2: translucent static water volume inside `waterlogged=true` blocks (Standard / Vanilla mode)!
-                if ((vis.flags & 256u) != 0u) {
+                if (sub_layer == 0u && (vis.flags & 256u) != 0u) {
                     let solid_is_cutout_empty = did_hit && !is_trans && tex.a < 0.08;
                     let lo_w = o - vec3<f32>(f32(ix), f32(iy), f32(iz));
                     let wh_hit = test_waterlogged_hit(ix, iy, iz, prev_id, lo_w, rd, max(cur_t, 0.0), next_t + 1e-4);
@@ -2484,6 +2495,11 @@ fn trace_standard_sample(
                         acc_rgb = acc_rgb + col * alpha * rem;
                         acc_a = acc_a + alpha * rem;
                     }
+                }
+                if (!did_hit || !is_trans || vis.custom_count == 0u || acc_a >= 0.99 || hit_t >= next_t - 1e-4) {
+                    break;
+                }
+                sub_t = hit_t + 1e-3;
                 }
             }
         }

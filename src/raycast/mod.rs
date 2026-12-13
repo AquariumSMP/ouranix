@@ -587,9 +587,20 @@ fn intersect_custom_model_cpu(
     rd: [f32; 3],
     t_min_bound: f32,
     t_max_bound: f32,
+    strict_min: bool,
 ) -> Option<CustomRayHit> {
     let mut best: Option<CustomRayHit> = None;
     let mut best_t = t_max_bound;
+    let min_en = if strict_min {
+        t_min_bound.max(0.0)
+    } else {
+        (t_min_bound - 0.5).max(0.0)
+    };
+    let min_ex = if strict_min {
+        t_min_bound.max(0.0)
+    } else {
+        (t_min_bound - 1e-3).max(0.0)
+    };
 
     for b in &baked.boxes {
         let (ro_l, rd_l) = if b.has_rot {
@@ -668,17 +679,16 @@ fn intersect_custom_model_cpu(
                 }
             }
         }
-        if !hit || t_ex < t_min_bound - 1e-3 || t_en >= best_t {
+        if !hit || t_ex < min_ex || t_en >= best_t {
             continue;
         }
 
         // Test entry face first (allowing slight negative tolerance for flush rotated bounds & overhanging eaves);
         // if absent or cutout-transparent, test exit (interior) face so hollow/filigree props render cleanly!
         // For inverted inside-out boxes (`from[a] > to[a]` parity), only the inward-facing exit face is front-facing!
-        let min_en = (t_min_bound - 0.5).max(0.0);
         let candidates = [
             (t_en, en_ax, en_sg, false, min_en),
-            (t_ex, ex_ax, ex_sg, true, (t_min_bound - 1e-3).max(0.0)),
+            (t_ex, ex_ax, ex_sg, true, min_ex),
         ];
         for (tc, ax, sg, is_back, min_t_ok) in candidates {
             if inverted && !is_back {

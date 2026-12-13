@@ -49,7 +49,7 @@ impl ModRegistry {
                     4 * 1024 * 1024,
                     &mut zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
-                ) && let Ok(v) = serde_json::from_str::<Value>(&s)
+                ) && let Ok(v) = serde_json::from_str::<Value>(strip_utf8_bom_str(&s))
                 {
                     loaders_seen.insert("fabric".into());
                     if loader == "resource" {
@@ -89,7 +89,7 @@ impl ModRegistry {
                     4 * 1024 * 1024,
                     &mut zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
-                ) && let Ok(v) = serde_json::from_str::<Value>(&s)
+                ) && let Ok(v) = serde_json::from_str::<Value>(strip_utf8_bom_str(&s))
                 {
                     loaders_seen.insert("quilt".into());
                     if loader == "resource" {
@@ -180,7 +180,7 @@ impl ModRegistry {
                         &mut zip_total_bytes,
                         crate::io_guard::MAX_ZIP_TOTAL_BYTES,
                     )
-                    && let Ok(v) = serde_json::from_str::<Value>(&s)
+                    && let Ok(v) = serde_json::from_str::<Value>(strip_utf8_bom_str(&s))
                     && let Some(arr) = v.get("values").and_then(|x| x.as_array())
                 {
                     for item in arr {
@@ -223,7 +223,8 @@ impl ModRegistry {
                     16 * 1024 * 1024,
                     &mut zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
-                ) && let Ok(map) = serde_json::from_str::<HashMap<String, Value>>(&s)
+                ) && let Ok(map) =
+                    serde_json::from_str::<HashMap<String, Value>>(strip_utf8_bom_str(&s))
                 {
                     let dst = if sub.ends_with("zh_cn.json") {
                         &mut lang_zh
@@ -266,7 +267,7 @@ impl ModRegistry {
                     4 * 1024 * 1024,
                     &mut zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
-                ) && let Ok(v) = serde_json::from_str::<Value>(&s)
+                ) && let Ok(v) = serde_json::from_str::<Value>(strip_utf8_bom_str(&s))
                 {
                     model_files
                         .insert(format!("{}:{}", ns.to_lowercase(), m_rel.to_lowercase()), v);
@@ -331,7 +332,7 @@ impl ModRegistry {
                     &mut zip_total_bytes,
                     crate::io_guard::MAX_ZIP_TOTAL_BYTES,
                 )
-                && let Ok(v) = serde_json::from_str::<Value>(&s)
+                && let Ok(v) = serde_json::from_str::<Value>(strip_utf8_bom_str(&s))
                 && let Some(arr) = v.get("models").and_then(|x| x.as_array())
             {
                 let file_cat = sub.trim_end_matches(".json").to_lowercase();
@@ -433,7 +434,7 @@ impl ModRegistry {
                     None => break,
                 };
                 if let Some(ldr) = mval.get("loader").and_then(|x| x.as_str()) {
-                    // Forge/NeoForge composite models carry sub-model textures inside `children`!
+                    // Forge/NeoForge composite models carry sub-model textures inside `children` (inline OR via `child.parent`)!
                     if ldr.contains("composite") {
                         if let Some(children) = mval.get("children").and_then(|x| x.as_object()) {
                             for child in children.values() {
@@ -444,6 +445,58 @@ impl ModRegistry {
                                             merged
                                                 .entry(k.clone())
                                                 .or_insert_with(|| vs.to_string());
+                                        }
+                                    }
+                                }
+                                if let Some(cpar) = child.get("parent").and_then(|x| x.as_str()) {
+                                    let cpar_tr = cpar.trim();
+                                    let (cpns, cpp) = if cpar_tr.contains(':') {
+                                        normalize_res_loc(cpar_tr, start_ns)
+                                    } else {
+                                        let mod_cand =
+                                            format!("{}:{}", start_ns, cpar_tr.to_lowercase());
+                                        if model_files.contains_key(&mod_cand) {
+                                            (start_ns.to_lowercase(), cpar_tr.to_lowercase())
+                                        } else {
+                                            ("minecraft".to_string(), cpar_tr.to_lowercase())
+                                        }
+                                    };
+                                    let mut ccur = format!("{}:{}", cpns, cpp);
+                                    for _ in 0..6 {
+                                        let Some(cmval) = model_files.get(&ccur) else {
+                                            break;
+                                        };
+                                        if let Some(txs) =
+                                            cmval.get("textures").and_then(|x| x.as_object())
+                                        {
+                                            for (k, v) in txs {
+                                                if let Some(vs) = v.as_str() {
+                                                    merged
+                                                        .entry(k.clone())
+                                                        .or_insert_with(|| vs.to_string());
+                                                }
+                                            }
+                                        }
+                                        match cmval.get("parent").and_then(|x| x.as_str()) {
+                                            Some(np) => {
+                                                let np_tr = np.trim();
+                                                let (nns, npp) = if np_tr.contains(':') {
+                                                    normalize_res_loc(np_tr, &cpns)
+                                                } else {
+                                                    let mc =
+                                                        format!("{}:{}", cpns, np_tr.to_lowercase());
+                                                    if model_files.contains_key(&mc) {
+                                                        (cpns.clone(), np_tr.to_lowercase())
+                                                    } else {
+                                                        ("minecraft".to_string(), np_tr.to_lowercase())
+                                                    }
+                                                };
+                                                if nns == "minecraft" {
+                                                    break;
+                                                }
+                                                ccur = format!("{}:{}", nns, npp);
+                                            }
+                                            None => break,
                                         }
                                     }
                                 }
@@ -546,16 +599,16 @@ impl ModRegistry {
             };
 
             let top = pick(&[
-                "top", "end", "up", "all", "wall", "texture", "planks", "wool", "log", "cross",
-                "plant",
+                "top", "end", "up", "all", "wall", "texture", "main", "planks", "wool", "log",
+                "cross", "plant", "0",
             ]);
             let side = pick(&[
-                "side", "front", "north", "all", "wall", "texture", "planks", "wool", "log",
-                "cross", "plant",
+                "side", "sides", "front", "north", "all", "wall", "texture", "main", "planks",
+                "wool", "log", "cross", "plant", "0",
             ]);
             let bot = pick(&[
-                "bottom", "end", "down", "top", "all", "wall", "texture", "planks", "wool", "log",
-                "cross", "plant",
+                "bottom", "end", "down", "top", "all", "wall", "texture", "main", "planks", "wool",
+                "log", "cross", "plant", "0",
             ]);
             (top, side, bot, parents, custom_loader, unsupported_loader)
         };
@@ -565,7 +618,7 @@ impl ModRegistry {
             .map(|(ns, local, bs_bytes)| {
                 let full_id = format!("{}:{}", ns, local);
                 let mut unsupported_syntax_notes: Vec<String> = Vec::new();
-                let bs_val = serde_json::from_slice::<Value>(bs_bytes).ok();
+                let bs_val = serde_json::from_slice::<Value>(strip_utf8_bom_bytes(bs_bytes)).ok();
                 if let Some(ref bv) = bs_val {
                     if bv.get("variants").is_none() && bv.get("multipart").is_none() {
                         unsupported_syntax_notes
@@ -576,7 +629,7 @@ impl ModRegistry {
                 }
                 let (mut props, mut model_ref) = bs_val
                     .as_ref()
-                    .map(|v| parse_blockstate_json(v, ns))
+                    .map(|v| parse_blockstate_json(v, ns, local))
                     .unwrap_or_default();
                 let mut bs_plan = bs_val
                     .as_ref()
@@ -663,17 +716,8 @@ impl ModRegistry {
                     cats.push("decor".into());
                 }
 
-                let emissive_hint = block_emissive_hint.contains(&full_id)
-                    || local.contains("lamp")
-                    || local.contains("lantern")
-                    || local.contains("chandelier")
-                    || local.contains("glow")
-                    || local.contains("neon")
-                    || local.contains("candle")
-                    || local.contains("torch")
-                    || local.contains("light")
-                    || local.contains("fire")
-                    || local.contains("magma");
+                let emissive_hint =
+                    block_emissive_hint.contains(&full_id) || is_emissive_mod_name(ns, local);
 
                 ResolvedBlockPlan {
                     full_id,
@@ -727,7 +771,7 @@ impl ModRegistry {
                 let raw = tex_files.get(tk)?;
                 let mc_bytes = tex_mcmeta.get(tk).map(|v| v.as_slice());
                 let has_mcmeta = mc_bytes.is_some();
-                let (tile, rgb, cutout, semi_trans, hi_res) =
+                let (tile, rgb, cutout, semi_trans, decoded_img) =
                     decode_mod_png_tile(raw, *is_icon, has_mcmeta)?;
                 let anim_strip = if !*is_icon {
                     crate::anim_tex::parse_mcmeta_strip(raw, mc_bytes, 16, tk)
@@ -736,11 +780,12 @@ impl ModRegistry {
                 };
                 Some((
                     tk.clone(),
+                    *is_icon,
                     tile,
                     rgb,
                     cutout,
                     semi_trans,
-                    hi_res,
+                    decoded_img,
                     anim_strip,
                 ))
             })
@@ -750,8 +795,9 @@ impl ModRegistry {
         let mut textures_added = 0usize;
         let mut decoded_meta: HashMap<String, (u16, [u8; 3], bool, bool)> =
             HashMap::with_capacity(decoded.len());
+        let mut decoded_imgs: HashMap<String, image::RgbaImage> = HashMap::new();
         let mut hi_res_imgs: HashMap<String, image::RgbaImage> = HashMap::new();
-        for (tk, tile, rgb, cutout, semi_trans, hi_res, anim_strip) in decoded {
+        for (tk, is_icon, tile, rgb, cutout, semi_trans, img, anim_strip) in decoded {
             if self.tiles.len() >= 65_530 {
                 break; // Hard u16 tile index cap
             }
@@ -762,9 +808,11 @@ impl ModRegistry {
                 self.animated_mod_tiles.insert(tidx, strip);
             }
             decoded_meta.insert(tk.clone(), (tidx, rgb, cutout, semi_trans));
-            if let Some(img) = hi_res {
-                hi_res_imgs.insert(tk, img);
+            let (cw, ch) = img.dimensions();
+            if !is_icon && (cw >= 32 || ch >= 32) && cw <= 1024 && ch <= 1024 {
+                hi_res_imgs.insert(tk.clone(), img.clone());
             }
+            decoded_imgs.insert(tk, img);
             textures_added += 1;
         }
 
@@ -922,6 +970,7 @@ impl ModRegistry {
 
             let mut any_cutout = top_cut || side_cut || bot_cut;
             let mut any_semi_trans = top_semi || side_semi || bot_semi;
+            let mut all_valid_uniform_full_cube = false;
 
             // Compile full 3D model definitions (`elements[]`, `variants` + `multipart`, `x/y` rotations, hi-res UV cropping!)
             let model_def: Option<Arc<crate::mod_models::ModBlockModelDef>> = if let Some(bs_plan) =
@@ -930,6 +979,9 @@ impl ModRegistry {
                 let mut compiled_models: Vec<crate::mod_models::CompiledModel> =
                     Vec::with_capacity(p.raw_models.len());
                 let mut any_valid_model = false;
+                let mut model_face_count = 0usize;
+                let mut model_any_cutout = false;
+                let mut model_any_semi_trans = false;
                 for rm_opt in &p.raw_models {
                     if let Some(rm) = rm_opt {
                         any_valid_model = true;
@@ -949,6 +1001,7 @@ impl ModRegistry {
                                     self.mod_diagnostics.push_missing_tex(rf.tex_key.clone());
                                 }
                                 let mut uv = rf.uv;
+                                let mut cropped_hi_res = false;
 
                                 // High-res (>=32px) UV sprite-sheet sub-tile cropping for ultra-crisp furniture/decor UVs!
                                 if let Some(hi_img) = hi_res_imgs.get(&rf.tex_key) {
@@ -999,6 +1052,7 @@ impl ModRegistry {
                                             tile = ct;
                                             f_cut = cc;
                                             f_semi = cs;
+                                            cropped_hi_res = true;
                                             uv = [
                                                 if uv[0] <= uv[2] { 0.0 } else { 1.0 },
                                                 if uv[1] <= uv[3] { 0.0 } else { 1.0 },
@@ -1008,15 +1062,27 @@ impl ModRegistry {
                                         }
                                     }
                                 }
+                                // For uncropped 16x16/sprite-sheet textures, evaluate alpha strictly inside this face's UV rect
+                                // so unused transparent areas or other models' translucent patches (e.g. `omni.png`/`omni2.png`)
+                                // never poison solid fixtures with false cutout/translucency!
+                                if !cropped_hi_res
+                                    && let Some(raw_img) = decoded_imgs.get(&rf.tex_key)
+                                {
+                                    let (rc, rs) = analyze_rgba_uv_rect(raw_img, rf.uv);
+                                    f_cut = rc;
+                                    f_semi = rs;
+                                }
 
-                                any_cutout |= f_cut;
-                                any_semi_trans |= f_semi;
+                                model_face_count += 1;
+                                model_any_cutout |= f_cut;
+                                model_any_semi_trans |= f_semi;
                                 c_faces[fi] = Some(crate::mod_models::CompiledFace {
                                     tile,
                                     uv,
                                     uv_rot: rf.uv_rot,
                                     tint: rf.tint,
                                     cullface: rf.cullface.unwrap_or(255),
+                                    translucent: f_semi,
                                 });
                             }
                             c_els.push(crate::mod_models::CompiledElement {
@@ -1038,7 +1104,17 @@ impl ModRegistry {
                         });
                     }
                 }
+                if any_valid_model && model_face_count > 0 {
+                    any_cutout = model_any_cutout;
+                    any_semi_trans = model_any_semi_trans;
+                }
                 if any_valid_model {
+                    let non_empty_models: Vec<&crate::mod_models::CompiledModel> = compiled_models
+                        .iter()
+                        .filter(|m| !m.elements.is_empty())
+                        .collect();
+                    all_valid_uniform_full_cube = !non_empty_models.is_empty()
+                        && non_empty_models.iter().all(|m| m.is_uniform_full_cube);
                     let is_mp = matches!(
                         bs_plan.rule,
                         crate::mod_models::BlockstateRule::Multipart(_)
@@ -1049,8 +1125,10 @@ impl ModRegistry {
                         }
                         crate::mod_models::BlockstateRule::Multipart(_) => true,
                     };
+                    let has_multi_state_models = non_empty_models.len() > 1;
                     let has_custom_geometry = is_mp
                         || has_rot_var
+                        || has_multi_state_models
                         || compiled_models
                             .iter()
                             .any(|m| !m.elements.is_empty() && !m.is_uniform_full_cube);
@@ -1084,15 +1162,20 @@ impl ModRegistry {
                 None
             };
 
-            let has_custom_model = model_def.is_some();
+            let has_custom_model = model_def.is_some() && !all_valid_uniform_full_cube;
             let model_boxes = model_def.as_ref().map(|d| d.default_box_count).unwrap_or(0);
             if has_custom_model {
                 custom_3d_models += 1;
             }
 
-            // Refine `shape_hint` from compiled 3D model geometry so non-cube chairs/stools/columns/pipes/girders
-            // NEVER masquerade as `"full_cube"` in `ouranix_list_mod_blocks` or CIELAB color gradient solvers!
-            let mut refined_shape = p.shape_hint;
+            // Refine `shape_hint` from compiled 3D model geometry:
+            // 1) Verified uniform full-cube JSON models MUST stay `"full_cube"` (never hijacked into vanilla shapes by name!).
+            // 2) Non-cube chairs/stools/columns/pipes/girders NEVER masquerade as `"full_cube"` in `ouranix_list_mod_blocks` or CIELAB solvers!
+            let mut refined_shape = if all_valid_uniform_full_cube {
+                "full_cube".to_string()
+            } else {
+                p.shape_hint
+            };
             if refined_shape == "full_cube"
                 && let Some(ref mdef) = model_def
             {
