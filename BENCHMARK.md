@@ -158,6 +158,19 @@ python scripts/blind_eval_web.py --host 0.0.0.0 --port 7862
 > 1. **按列局部地面 + 室内空腔分离**：坡地、山巅、台地与高台基建筑不再把地面下方山体/台基误判为 `wall_cols`，L0-4 与 `multi_floor_vertical_reach` 的 3D BFS 改从全地形真实露天地面起跳（同时严检坡上无门封死房仍判 `L0 FAIL`）。
 > 2. **双层门洞桥接 + 四柱开放廊亭兜底**：标准门窗（`≤ 4` 格）与外立面宽拱门（`5–8` 格）准确闭合，开放式多柱集市大厅/凉亭通过 1 格内缩檐口 + `≥ 4` 承重柱识别（单杆伞/薄挑檐仍拒收；封死玻璃盒仍判 `L0 FAIL`）。
 > 3. **室内高家具屋顶判洞校准 & 桥下河道豁免**：室内叠放箱/缸/书架若上方存在实心屋面不再误报 `roof_open_holes`（真掏空屋顶仍报警）；石拱桥面正下方的深水河道不再被误判为陆地 `sealed_rooms`；补齐 MC `1.21.11` 铜灯笼（`*_lantern`）与 `iron_chain`。
+
+### 1.7 Skill 启用控制变量消融实证（Ouranix `v1.8.4` · Gemini 4 Neon Xhigh · 4 轮 13 世界）
+
+为验证前沿多模态模型在不同 Skill 组合下的真实边界，作者于 `2026-12-13` 在 `Ouranix v1.8.4`（Progressive `15/51` MCP、RTX 5090 Vulkan、MC `1.21.11`、同一模型 **Gemini 4 Neon xhigh**、零工具名泄露 Prompt、多子代理 `?world=<exp_id>` 并发隔离）下完成了 **4 轮 2×2 全因子（`{96×96, 512×512} × {纯文字, 联网实景图复刻}`）+ 全塞 13 套过载对照组 = 13 个隔离世界** 消融实验（`author_controlled_ablation`，`tokens: uninstrumented`）。完整图文对照、22 张纯引擎素颜 WebP（不含第三方参考原图，见 `NOTICE.md`）、13 份 `.litematic` 投影与原始遥测数据见 [`bench/reports/2026-12-13_gemini4_neon_xhigh_skill_ablation/README.md`](bench/reports/2026-12-13_gemini4_neon_xhigh_skill_ablation/README.md)（机读 JSON：[`metrics.json`](bench/reports/2026-12-13_gemini4_neon_xhigh_skill_ablation/metrics.json)）：
+
+| Skill 组 | 轮数 | 总 MCP 调用 | 总报错 (汇总报错率) | 平均墙钟耗时 | 平均非空气方块 | 平均状态数 | `palette_sheet` | `bay` / `walk` | `apply_voxel_bin` | 实证定位 |
+| :--- | :---: | ---: | :---: | ---: | ---: | ---: | :---: | :---: | :---: | :--- |
+| **`NoSkill`** | 4 | 448 | 33 (`7.4%`) | **1788.5s** | 2,988,657 | 200.8 | `0/4` | `0/4` | `0/4` | 靠自发现可完赛，但 512 纯文字报错高达 `13.7%`，两轮按图 MAE 垫底（`0.1878` / `0.1992`） |
+| **`Minimal` (`ouranix_minimal`, 6.8 KB)** | 4 | 428 | 27 (`6.3%`) | 2298.4s | 2,635,342 | 179.2 | **`3/4`** | **`2/4`** | `0/4` | **`96×96` 性价比与轮廓对齐冠军**（R1 报错 `1.2%`、R4 剪影 IoU `72.0%`）；但在 512 尺度纯 Rhai 触发 `12.9%` 脚本/体积报错 |
+| **`Full+Style` (1 主控 + 1 风格)** | 4 | 431 | **15 (`3.5%`)** | 1916.5s | **3,431,398** | **216.0** | `2/4` | `0/4` | **`2/4`** (全 512) | **`512×512` 与综合工程冠军**（错误率减半、R3 `982 万` 块 / 92 栋 L3 民居、两轮按图最低 MAE `0.1659` / `0.1635`） |
+| **`All13` (全塞 13 套 · 仅 R1)** | 1 | 86 | 6 (`7.0%`) | 1423.2s | 98,994 | 173.0 | `0/1` | `0/1` | `0/1` | 直接证实手册警告：同题报错率较 `Minimal` 暴涨近 6 倍且丢失全部新视觉工具调用 |
+
+> **选型结论（Gemini 4 Neon Xhigh）**：日常单体/院落（`≤ 128×128`）首选 **`ouranix_minimal`**；`256×256`–`512×512` 城邦巨构叠加 **`ouranix_architect_complex`** 解锁 `OuranixCanvas → apply_voxel_bin` 批处理，按需最多再挂 1 套对口 `ouranix_style_*`，**切勿全塞 13 套**。
 > 4. **两段式 `material_family()` 与塔冠连通分量校准（`v1.6.7` P0）**：先剥离形态后缀（`_stairs`/`_slab`/`_wall`/`_fence`/`_door`/`_trapdoor` 等）再剥离材质后缀（`_bricks`/`_brick`/`_tiles`/`_tile`/`_planks` 并统一复数），修复 `stone_bricks` 与 `stone_brick_stairs`、`bricks` 与 `brick_stairs` 互相判裂；`vertical_tower_landmark` 改为冠层 26-连通分量逐塔校验，修复双塔城门（`T20`）与烟囱+远端避雷针（`T08`）被全局包围盒误杀，同时保持大平顶拒收。
 > 5. **Rust `craft_eval` 与 Python `verify.py` L0 全量对齐（`40/40` 一致）**：收紧悬空挂灯不可借下方书架/家具斜向豁免（双方共同检出 `T01` 真实悬空 `copper_lantern`+半砖），修正 Rust 坡地 `ground_y` 分位与大厅内高台道具/露天门廊出口判定，双 Arm 共 `40/40` 单元达成 `engine_audit_agreement: true`。
 > 6. **回归校验**：红队 `garbage.litematic` 仍判定 `L0 FAIL`，Track 2 三组基线（`3/12` / `8/12` / `12/12`）保持一致，`T01` 的 2 格真实浮空 `copper_lantern` 仍如实判定 `L0 FAIL`。

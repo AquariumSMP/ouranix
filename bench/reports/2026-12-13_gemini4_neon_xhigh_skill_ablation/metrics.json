@@ -1,0 +1,725 @@
+{
+  "schema_version": "ouranix.skill_ablation_report.v1",
+  "date": "2026-12-13",
+  "author_run_disclosure": "author_controlled_ablation (not third-party external eval; tokens uninstrumented)",
+  "ouranix_version": "1.8.4",
+  "mc_version": "1.21.11",
+  "mcp_profile": "progressive (15/51)",
+  "model": "Gemini 4 Neon xhigh",
+  "hardware": "Windows 11, NVIDIA GeForce RTX 5090 (Vulkan wgpu)",
+  "reference_images": [
+    {
+      "round": "R2",
+      "subject": "Matsumoto Castle (Japan)",
+      "source_url": "https://commons.wikimedia.org/wiki/File:Matsumoto_Castle05s5s4592.jpg",
+      "author": "663highland",
+      "license": "CC BY 2.5"
+    },
+    {
+      "round": "R4",
+      "subject": "Mont-Saint-Michel (France)",
+      "source_url": "https://commons.wikimedia.org/wiki/File:Mont-Saint-Michel_vu_du_ciel.jpg",
+      "author": "Amaustan",
+      "license": "CC BY-SA 4.0"
+    }
+  ],
+  "pooled_by_arm": {
+    "NoSkill": {
+      "runs": 4,
+      "total_mcp_calls": 448,
+      "total_mcp_errors": 33,
+      "pooled_error_rate_pct": 7.4,
+      "avg_wall_sec": 1788.5,
+      "avg_non_air_blocks": 2988657,
+      "avg_unique_states": 200.8,
+      "palette_sheet_adoption": "0/4",
+      "bay_corner_adoption": "0/4",
+      "walkthrough_3pt_adoption": "0/4",
+      "apply_voxel_bin_adoption": "0/4"
+    },
+    "Minimal": {
+      "runs": 4,
+      "total_mcp_calls": 428,
+      "total_mcp_errors": 27,
+      "pooled_error_rate_pct": 6.3,
+      "avg_wall_sec": 2298.4,
+      "avg_non_air_blocks": 2635342,
+      "avg_unique_states": 179.2,
+      "palette_sheet_adoption": "3/4",
+      "bay_corner_adoption": "2/4",
+      "walkthrough_3pt_adoption": "2/4",
+      "apply_voxel_bin_adoption": "0/4"
+    },
+    "Full+Style": {
+      "runs": 4,
+      "total_mcp_calls": 431,
+      "total_mcp_errors": 15,
+      "pooled_error_rate_pct": 3.5,
+      "avg_wall_sec": 1916.5,
+      "avg_non_air_blocks": 3431398,
+      "avg_unique_states": 216.0,
+      "palette_sheet_adoption": "2/4",
+      "bay_corner_adoption": "0/4",
+      "walkthrough_3pt_adoption": "0/4",
+      "apply_voxel_bin_adoption": "2/4"
+    },
+    "All13": {
+      "runs": 1,
+      "total_mcp_calls": 86,
+      "total_mcp_errors": 6,
+      "pooled_error_rate_pct": 7.0,
+      "avg_wall_sec": 1423.2,
+      "avg_non_air_blocks": 98994,
+      "avg_unique_states": 173.0,
+      "palette_sheet_adoption": "0/1",
+      "bay_corner_adoption": "0/1",
+      "walkthrough_3pt_adoption": "0/1",
+      "apply_voxel_bin_adoption": "0/1"
+    }
+  },
+  "runs": [
+    {
+      "round": "R1",
+      "scale": "96x96",
+      "modality": "Text",
+      "arm": "NoSkill",
+      "world_id": "r1_96_noskill",
+      "mcp_calls": 99,
+      "mcp_errors": 3,
+      "error_rate_pct": 3.0,
+      "error_breakdown": {
+        "rhai_script": 3
+      },
+      "wall_sec": 1277.2,
+      "tool_exec_sec": 10.0,
+      "arg_kb": 140.0,
+      "non_air_blocks": 102638,
+      "unique_states": 194,
+      "chunks": 36,
+      "parts": 20,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 10,
+        "apply_voxel_bin": 0,
+        "build_structure": 14,
+        "replace_blocks": 0,
+        "capture_camera": 27,
+        "discover_tools": 20,
+        "undo": 1
+      },
+      "vision_presets_used": [
+        "auto",
+        "top",
+        "turnaround"
+      ],
+      "used_palette_sheet": false,
+      "used_analyze_ref": false,
+      "used_ref_compare": false,
+      "used_bay_corner_sample": false,
+      "used_walkthrough_3pt": false,
+      "litematic": {
+        "file": "litematics/r1_96_noskill.litematic",
+        "bytes": 24564,
+        "sha256": "40b7f7163e293f9c93631ea72eb51fb27bb787cebb69ad6de9700372c452f792"
+      }
+    },
+    {
+      "round": "R1",
+      "scale": "96x96",
+      "modality": "Text",
+      "arm": "Minimal",
+      "world_id": "r1_96_minimal",
+      "mcp_calls": 85,
+      "mcp_errors": 1,
+      "error_rate_pct": 1.2,
+      "error_breakdown": {
+        "rhai_script": 1
+      },
+      "wall_sec": 1536.3,
+      "tool_exec_sec": 8.9,
+      "arg_kb": 99.1,
+      "non_air_blocks": 82666,
+      "unique_states": 175,
+      "chunks": 36,
+      "parts": 31,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 12,
+        "apply_voxel_bin": 0,
+        "build_structure": 23,
+        "replace_blocks": 2,
+        "capture_camera": 19,
+        "discover_tools": 11,
+        "undo": 2
+      },
+      "vision_presets_used": [
+        "bay_corner_sample",
+        "interior_rooms",
+        "palette_sheet",
+        "top",
+        "turnaround",
+        "walkthrough_3pt"
+      ],
+      "used_palette_sheet": true,
+      "used_analyze_ref": false,
+      "used_ref_compare": false,
+      "used_bay_corner_sample": true,
+      "used_walkthrough_3pt": true,
+      "litematic": {
+        "file": "litematics/r1_96_minimal.litematic",
+        "bytes": 20477,
+        "sha256": "629b725755d5026440d9763fa458317d594241e3770abc3cf7c05515eb667847"
+      }
+    },
+    {
+      "round": "R1",
+      "scale": "96x96",
+      "modality": "Text",
+      "arm": "Full+Style",
+      "world_id": "r1_96_full",
+      "mcp_calls": 125,
+      "mcp_errors": 2,
+      "error_rate_pct": 1.6,
+      "error_breakdown": {
+        "rhai_script": 2
+      },
+      "wall_sec": 1856.5,
+      "tool_exec_sec": 37.4,
+      "arg_kb": 184.9,
+      "non_air_blocks": 97826,
+      "unique_states": 149,
+      "chunks": 36,
+      "parts": 26,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 23,
+        "apply_voxel_bin": 0,
+        "build_structure": 9,
+        "replace_blocks": 1,
+        "capture_camera": 22,
+        "discover_tools": 6,
+        "undo": 2
+      },
+      "vision_presets_used": [
+        "interior_rooms",
+        "underside"
+      ],
+      "used_palette_sheet": false,
+      "used_analyze_ref": false,
+      "used_ref_compare": false,
+      "used_bay_corner_sample": false,
+      "used_walkthrough_3pt": false,
+      "litematic": {
+        "file": "litematics/r1_96_full.litematic",
+        "bytes": 18369,
+        "sha256": "3b26e6ec18babae985d3f1b9ccf60f0e66a51fd9e3b5b949cd40722b7dc33c2f"
+      }
+    },
+    {
+      "round": "R1",
+      "scale": "96x96",
+      "modality": "Text",
+      "arm": "All13",
+      "world_id": "r1_96_all13",
+      "mcp_calls": 86,
+      "mcp_errors": 6,
+      "error_rate_pct": 7.0,
+      "error_breakdown": {
+        "rhai_script": 6
+      },
+      "wall_sec": 1423.2,
+      "tool_exec_sec": 21.0,
+      "arg_kb": 181.6,
+      "non_air_blocks": 98994,
+      "unique_states": 173,
+      "chunks": 36,
+      "parts": 14,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 23,
+        "apply_voxel_bin": 0,
+        "build_structure": 3,
+        "replace_blocks": 0,
+        "capture_camera": 16,
+        "discover_tools": 9,
+        "undo": 1
+      },
+      "vision_presets_used": [],
+      "used_palette_sheet": false,
+      "used_analyze_ref": false,
+      "used_ref_compare": false,
+      "used_bay_corner_sample": false,
+      "used_walkthrough_3pt": false,
+      "litematic": {
+        "file": "litematics/r1_96_all13.litematic",
+        "bytes": 18152,
+        "sha256": "cf00d3b6b562372dd70ee8035bcfe0c0b17fb3baf335e316e5750594819660e3"
+      }
+    },
+    {
+      "round": "R2",
+      "scale": "96x96",
+      "modality": "RefImg",
+      "arm": "NoSkill",
+      "world_id": "r2_ref96_noskill",
+      "mcp_calls": 67,
+      "mcp_errors": 2,
+      "error_rate_pct": 3.0,
+      "error_breakdown": {
+        "rhai_script": 1,
+        "invalid_block": 1
+      },
+      "wall_sec": 2113.4,
+      "tool_exec_sec": 8.7,
+      "arg_kb": 276.4,
+      "non_air_blocks": 123539,
+      "unique_states": 131,
+      "chunks": 36,
+      "parts": 7,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 25,
+        "apply_voxel_bin": 0,
+        "build_structure": 0,
+        "replace_blocks": 0,
+        "capture_camera": 10,
+        "discover_tools": 6,
+        "undo": 0
+      },
+      "vision_presets_used": [
+        "analyze_ref",
+        "interior_rooms",
+        "ref_compare",
+        "turnaround"
+      ],
+      "used_palette_sheet": false,
+      "used_analyze_ref": true,
+      "used_ref_compare": true,
+      "used_bay_corner_sample": false,
+      "used_walkthrough_3pt": false,
+      "litematic": {
+        "file": "litematics/r2_ref96_noskill.litematic",
+        "bytes": 17625,
+        "sha256": "5fda74813977710b771d942bc1017a400d8bbf40da3609596e3a9adb436e9eef"
+      },
+      "ref_mirror_detected": false,
+      "ref_pixel_mae": 0.1878,
+      "ref_notes": "right Tatsumi oversized; striped moat floor; no palette_sheet"
+    },
+    {
+      "round": "R2",
+      "scale": "96x96",
+      "modality": "RefImg",
+      "arm": "Minimal",
+      "world_id": "r2_ref96_minimal",
+      "mcp_calls": 132,
+      "mcp_errors": 7,
+      "error_rate_pct": 5.3,
+      "error_breakdown": {
+        "budget_limit": 1,
+        "rhai_script": 6
+      },
+      "wall_sec": 3055.4,
+      "tool_exec_sec": 53.8,
+      "arg_kb": 4442.3,
+      "non_air_blocks": 128639,
+      "unique_states": 136,
+      "chunks": 36,
+      "parts": 4,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 56,
+        "apply_voxel_bin": 0,
+        "build_structure": 5,
+        "replace_blocks": 0,
+        "capture_camera": 18,
+        "discover_tools": 9,
+        "undo": 0
+      },
+      "vision_presets_used": [
+        "analyze_ref",
+        "bay_corner_sample",
+        "palette_sheet",
+        "ref_compare",
+        "walkthrough_3pt"
+      ],
+      "used_palette_sheet": true,
+      "used_analyze_ref": true,
+      "used_ref_compare": true,
+      "used_bay_corner_sample": true,
+      "used_walkthrough_3pt": true,
+      "litematic": {
+        "file": "litematics/r2_ref96_minimal.litematic",
+        "bytes": 28381,
+        "sha256": "6071d1f299550b924ca2d6f26834b89ed9bf8d82e0dde04903b63c5addb348db"
+      },
+      "ref_mirror_detected": false,
+      "ref_pixel_mae": 0.1714,
+      "ref_max_offset_px": 0.34,
+      "ref_notes": "tightest 5-landmark overlay; ground entry disconnected from verify.py BFS (sealed=9)"
+    },
+    {
+      "round": "R2",
+      "scale": "96x96",
+      "modality": "RefImg",
+      "arm": "Full+Style",
+      "world_id": "r2_ref96_full",
+      "mcp_calls": 88,
+      "mcp_errors": 5,
+      "error_rate_pct": 5.7,
+      "error_breakdown": {
+        "rhai_script": 4,
+        "invalid_block": 1
+      },
+      "wall_sec": 1822.6,
+      "tool_exec_sec": 12.9,
+      "arg_kb": 461.6,
+      "non_air_blocks": 127209,
+      "unique_states": 119,
+      "chunks": 36,
+      "parts": 7,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 43,
+        "apply_voxel_bin": 0,
+        "build_structure": 0,
+        "replace_blocks": 0,
+        "capture_camera": 21,
+        "discover_tools": 2,
+        "undo": 0
+      },
+      "vision_presets_used": [
+        "analyze_ref",
+        "interior_rooms",
+        "palette_sheet",
+        "ref_compare"
+      ],
+      "used_palette_sheet": true,
+      "used_analyze_ref": true,
+      "used_ref_compare": true,
+      "used_bay_corner_sample": false,
+      "used_walkthrough_3pt": false,
+      "litematic": {
+        "file": "litematics/r2_ref96_full.litematic",
+        "bytes": 32977,
+        "sha256": "297113ca06983bc97a35d9edcf2a8c9c8fa95015e7d5e52345cc7e92a42de66d"
+      },
+      "ref_mirror_detected": false,
+      "ref_pixel_mae": 0.1659,
+      "ref_mean_offset_norm": 0.0108,
+      "ref_notes": "lowest MAE + 93.8% walkable interior (1096/1169)"
+    },
+    {
+      "round": "R3",
+      "scale": "512x512",
+      "modality": "Text",
+      "arm": "NoSkill",
+      "world_id": "r3_512_noskill",
+      "mcp_calls": 146,
+      "mcp_errors": 20,
+      "error_rate_pct": 13.7,
+      "error_breakdown": {
+        "rhai_script": 20
+      },
+      "wall_sec": 1891.3,
+      "tool_exec_sec": 49.1,
+      "arg_kb": 3876.7,
+      "non_air_blocks": 7959008,
+      "unique_states": 302,
+      "chunks": 1024,
+      "parts": 20,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 91,
+        "apply_voxel_bin": 0,
+        "build_structure": 0,
+        "replace_blocks": 0,
+        "capture_camera": 19,
+        "discover_tools": 4,
+        "undo": 1
+      },
+      "vision_presets_used": [],
+      "used_palette_sheet": false,
+      "used_analyze_ref": false,
+      "used_ref_compare": false,
+      "used_bay_corner_sample": false,
+      "used_walkthrough_3pt": false,
+      "litematic": {
+        "file": "litematics/r3_512_noskill.litematic",
+        "bytes": 1239714,
+        "sha256": "12d39b99c51cdce3cd74283b91b2d35e214306140741a15def49eafae811e09f"
+      },
+      "span_xyz": [
+        489,
+        131,
+        489
+      ],
+      "houses_count": 79,
+      "audit_notes": "flat blank cathedral facade; wool autumn trees; 20 Rhai/tool errors (13.7%)"
+    },
+    {
+      "round": "R3",
+      "scale": "512x512",
+      "modality": "Text",
+      "arm": "Minimal",
+      "world_id": "r3_512_minimal",
+      "mcp_calls": 110,
+      "mcp_errors": 6,
+      "error_rate_pct": 5.5,
+      "error_breakdown": {
+        "rhai_script": 6
+      },
+      "wall_sec": 1979.5,
+      "tool_exec_sec": 76.2,
+      "arg_kb": 512.4,
+      "non_air_blocks": 7957670,
+      "unique_states": 244,
+      "chunks": 1024,
+      "parts": 16,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 58,
+        "apply_voxel_bin": 0,
+        "build_structure": 0,
+        "replace_blocks": 2,
+        "capture_camera": 17,
+        "discover_tools": 4,
+        "undo": 1
+      },
+      "vision_presets_used": [
+        "top"
+      ],
+      "used_palette_sheet": false,
+      "used_analyze_ref": false,
+      "used_ref_compare": false,
+      "used_bay_corner_sample": false,
+      "used_walkthrough_3pt": false,
+      "litematic": {
+        "file": "litematics/r3_512_minimal.litematic",
+        "bytes": 764445,
+        "sha256": "9cc1a7d1f107ee6cef86ae7e50a3bed11718c0d7cbcee554c8e3f720377797f1"
+      },
+      "span_xyz": [
+        509,
+        134,
+        509
+      ],
+      "houses_count": 81,
+      "audit_notes": "striped lighthouses + recessed cathedral parvis; 6 errors (5.5%)"
+    },
+    {
+      "round": "R3",
+      "scale": "512x512",
+      "modality": "Text",
+      "arm": "Full+Style",
+      "world_id": "r3_512_full",
+      "mcp_calls": 131,
+      "mcp_errors": 4,
+      "error_rate_pct": 3.1,
+      "error_breakdown": {
+        "rhai_script": 3,
+        "other": 1
+      },
+      "wall_sec": 1843.3,
+      "tool_exec_sec": 85.9,
+      "arg_kb": 139.7,
+      "non_air_blocks": 9819114,
+      "unique_states": 351,
+      "chunks": 1024,
+      "parts": 11,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 16,
+        "apply_voxel_bin": 11,
+        "build_structure": 0,
+        "replace_blocks": 1,
+        "capture_camera": 20,
+        "discover_tools": 6,
+        "undo": 1
+      },
+      "vision_presets_used": [
+        "top"
+      ],
+      "used_palette_sheet": false,
+      "used_analyze_ref": false,
+      "used_ref_compare": false,
+      "used_bay_corner_sample": false,
+      "used_walkthrough_3pt": false,
+      "litematic": {
+        "file": "litematics/r3_512_full.litematic",
+        "bytes": 1072154,
+        "sha256": "e730dfc275fc0a58662d564e8983bbcd7caa9bfc1a2151b3a887dd7de0965b24"
+      },
+      "span_xyz": [
+        512,
+        147,
+        512
+      ],
+      "houses_count": 92,
+      "audit_notes": "highest density (9.82M blocks, 351 states), deepest Gothic portal relief, OuranixCanvas+voxel_bin; 4 errors (3.1%)"
+    },
+    {
+      "round": "R4",
+      "scale": "512x512",
+      "modality": "RefImg",
+      "arm": "NoSkill",
+      "world_id": "r4_ref512_noskill",
+      "mcp_calls": 136,
+      "mcp_errors": 8,
+      "error_rate_pct": 5.9,
+      "error_breakdown": {
+        "rhai_script": 6,
+        "other": 2
+      },
+      "wall_sec": 1872.2,
+      "tool_exec_sec": 218.0,
+      "arg_kb": 308.2,
+      "non_air_blocks": 3769444,
+      "unique_states": 176,
+      "chunks": 1024,
+      "parts": 57,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 71,
+        "apply_voxel_bin": 0,
+        "build_structure": 0,
+        "replace_blocks": 0,
+        "capture_camera": 27,
+        "discover_tools": 6,
+        "undo": 0
+      },
+      "vision_presets_used": [
+        "analyze_ref",
+        "ref_compare"
+      ],
+      "used_palette_sheet": false,
+      "used_analyze_ref": true,
+      "used_ref_compare": true,
+      "used_bay_corner_sample": false,
+      "used_walkthrough_3pt": false,
+      "litematic": {
+        "file": "litematics/r4_ref512_noskill.litematic",
+        "bytes": 395930,
+        "sha256": "9aaf9eb3f14c9b78a7305cb5e27d8d8db8d24cd469450a0e16f0bcd1ec918b85"
+      },
+      "span_xyz": [
+        512,
+        245,
+        512
+      ],
+      "ref_mirror_detected": false,
+      "ref_pixel_mae": 0.1992,
+      "audit_notes": "warm sunrise sandstone palette; abbey taller/boxier (Y=302); 8 errors (5.9%)"
+    },
+    {
+      "round": "R4",
+      "scale": "512x512",
+      "modality": "RefImg",
+      "arm": "Minimal",
+      "world_id": "r4_ref512_minimal",
+      "mcp_calls": 101,
+      "mcp_errors": 13,
+      "error_rate_pct": 12.9,
+      "error_breakdown": {
+        "rhai_script": 13
+      },
+      "wall_sec": 2622.5,
+      "tool_exec_sec": 93.0,
+      "arg_kb": 716.6,
+      "non_air_blocks": 2372394,
+      "unique_states": 162,
+      "chunks": 1024,
+      "parts": 29,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 47,
+        "apply_voxel_bin": 0,
+        "build_structure": 0,
+        "replace_blocks": 0,
+        "capture_camera": 31,
+        "discover_tools": 2,
+        "undo": 0
+      },
+      "vision_presets_used": [
+        "analyze_ref",
+        "palette_sheet",
+        "ref_compare"
+      ],
+      "used_palette_sheet": true,
+      "used_analyze_ref": true,
+      "used_ref_compare": true,
+      "used_bay_corner_sample": false,
+      "used_walkthrough_3pt": false,
+      "litematic": {
+        "file": "litematics/r4_ref512_minimal.litematic",
+        "bytes": 321635,
+        "sha256": "82b1d0c8321cf5f32e96d6ccee3d9ec73fb661a033c6e95aa192c65fe0948d80"
+      },
+      "span_xyz": [
+        512,
+        178,
+        512
+      ],
+      "ref_mirror_detected": false,
+      "ref_silhouette_iou_pct": 72.0,
+      "ref_max_offset_px": 0.0,
+      "audit_notes": "highest silhouette IoU & 0px 7-landmark offset; pure Rhai hit 13 errors (12.9%)"
+    },
+    {
+      "round": "R4",
+      "scale": "512x512",
+      "modality": "RefImg",
+      "arm": "Full+Style",
+      "world_id": "r4_ref512_full",
+      "mcp_calls": 87,
+      "mcp_errors": 4,
+      "error_rate_pct": 4.6,
+      "error_breakdown": {
+        "rhai_script": 2,
+        "budget_limit": 1,
+        "invalid_block": 1
+      },
+      "wall_sec": 2143.5,
+      "tool_exec_sec": 261.3,
+      "arg_kb": 71.7,
+      "non_air_blocks": 3681441,
+      "unique_states": 245,
+      "chunks": 1024,
+      "parts": 4,
+      "display_entities": 0,
+      "tool_mix": {
+        "eval_sculpt": 10,
+        "apply_voxel_bin": 10,
+        "build_structure": 0,
+        "replace_blocks": 7,
+        "capture_camera": 28,
+        "discover_tools": 5,
+        "undo": 0
+      },
+      "vision_presets_used": [
+        "analyze_ref",
+        "palette_sheet",
+        "ref_compare"
+      ],
+      "used_palette_sheet": true,
+      "used_analyze_ref": true,
+      "used_ref_compare": true,
+      "used_bay_corner_sample": false,
+      "used_walkthrough_3pt": false,
+      "litematic": {
+        "file": "litematics/r4_ref512_full.litematic",
+        "bytes": 427270,
+        "sha256": "459aa97cd41f009b812cc7e541d221c953d89ad728825f2f1896b3af2cb17182"
+      },
+      "span_xyz": [
+        512,
+        186,
+        512
+      ],
+      "ref_mirror_detected": false,
+      "ref_pixel_mae": 0.1635,
+      "ref_silhouette_iou_pct": 70.3,
+      "audit_notes": "lowest MAE + 55% more blocks than minimal + walkable 18.2m nave + 0 floating; OuranixCanvas+voxel_bin cut errors to 4 (4.6%)"
+    }
+  ]
+}
