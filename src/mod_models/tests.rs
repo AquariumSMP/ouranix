@@ -959,16 +959,19 @@ fn test_utf8_bom_mod_lamp_composite_parent_stateful_full_cube_and_uv_alpha() {
     use crate::world::World;
     use std::io::Write;
 
-    let tmp_mods = std::env::temp_dir().join(format!(
+    let tmp_root = std::env::temp_dir().join(format!(
         "ouranix_bom_lamp_test_{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
     ));
+    let assets_dir = tmp_root.join("assets");
+    let tmp_mods = tmp_root.join("mods");
+    let _ = std::fs::create_dir_all(&assets_dir);
     let _ = std::fs::create_dir_all(&tmp_mods);
-    let assets_dir = std::path::PathBuf::from("assets");
     let mut reg = ModRegistry::init_with_auto_mc_jar(assets_dir.clone(), tmp_mods.clone(), false);
+    let base_diag = reg.atlas_diagnostics();
 
     let make_png = |w: u32, h: u32, f: &dyn Fn(u32, u32) -> [u8; 4]| -> Vec<u8> {
         let mut img = image::RgbaImage::new(w, h);
@@ -1185,11 +1188,24 @@ fn test_utf8_bom_mod_lamp_composite_parent_stateful_full_cube_and_uv_alpha() {
         .blocks
         .get("lumix:lightbulb")
         .expect("lightbulb registered");
+    let post_diag = reg.atlas_diagnostics();
     assert_eq!(
-        reg.atlas_diagnostics().fallback_block_count,
-        0,
-        "composite parent lightbulb must not fall back to missing texture: {:?}",
-        reg.atlas_diagnostics().fallback_blocks
+        post_diag.fallback_block_count, base_diag.fallback_block_count,
+        "composite parent lightbulb must not add any mod fallback blocks over clean-room base ({}): {:?}",
+        base_diag.fallback_block_count, post_diag.fallback_blocks
+    );
+    assert_eq!(
+        post_diag.missing_texture_count, base_diag.missing_texture_count,
+        "composite parent lightbulb must not add any missing mod textures over clean-room base ({}): {:?}",
+        base_diag.missing_texture_count, post_diag.missing_textures
+    );
+    assert!(
+        !post_diag
+            .fallback_blocks
+            .iter()
+            .any(|b| b.starts_with("lumix:")),
+        "no lumix mod block may fall back to missing texture: {:?}",
+        post_diag.fallback_blocks
     );
     let lb_id = world.palette.get_or_insert("lumix:lightbulb[facing=down]");
     let lb_vis = world.palette.vis(lb_id);
@@ -1276,7 +1292,7 @@ fn test_utf8_bom_mod_lamp_composite_parent_stateful_full_cube_and_uv_alpha() {
         "light_gray_table must NOT be falsely marked emissive by 'light' substring"
     );
 
-    let _ = std::fs::remove_dir_all(&tmp_mods);
+    let _ = std::fs::remove_dir_all(&tmp_root);
 }
 
 #[test]
