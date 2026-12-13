@@ -3,6 +3,7 @@
 [English](README.md) | **简体中文**
 
 > **发布通道说明**：GitHub 带后缀的 Pre-release 为测试通道；**每日稳定版**在 **QQ 交流群 `1134551346`** 同步推送，GitHub `Latest` 仅指向转正的稳定版。
+> **免责声明与 AI 费用提示**：软件按现状提供（AS IS），不提供任何担保，作者不对因使用本软件造成的损失负责。接入第三方 AI 模型 / Agent 所产生的 **AI API 调用费用、订阅额度与 Token 损耗均需自行承担，作者不对任何费用消耗或损耗负责**。
 
 **面向 AI Agent 与技术型创作者的本地可验证 Minecraft 建筑引擎。**
 
@@ -166,6 +167,7 @@ Ouranix 主要给需要确定性编译、独立物理验收、原子回滚和原
 | 项目 | 技术栈 / 开源协议 | 适用场景 | 使用注意 |
 | :--- | :--- | :--- | :--- |
 | **[BuilderMCP](https://github.com/IAFEnvoy/BuilderMCP)** | Tauri 2 + Three.js + Rust MCP（`AGPL-3.0`） | **Mod 方块桌面编辑器**：原生支持导入资源包与 Mod JAR（含 Create 连接纹理）、色彩选材与 Jigsaw 预览，适合“人类主控 + AI 辅助”桌面修图。 | 本地 MCP 默认监听 `127.0.0.1:38741` 读写且无 Token 鉴权，建议仅在受信任的本机单人环境下启用。 |
+| **[Archivox](https://github.com/ariamather/Archivox)** | TypeScript + Tauri (Rust) + MCP（`Apache-2.0`） | **三维建筑工作台与节点化 Agent 工作流**：支持 X/Y/Z 实时剖切、部件隔离返修、可视化节点工作流与模组/亚体素（Create / Copycats+）选材，可导出 `.voxelproj` / `.litematic` / `.schem` / `.nbt` / `.mcfunction`、Java `1.20.1` 存档及基岩版格式。 | 原版材质与 Java 存档导出主要面向 `1.20.1`；推荐优先使用桌面端（内置本地 MCP 中继，预编译包提供 Windows x64 与 Apple Silicon macOS，Linux 需源码自建或自托管 Web 版）。 |
 | **[mc-architect-mcp](https://github.com/AnctyEnly453/mc-architect-mcp)** | Fabric `1.21.11` Mod + TS MCP | **游戏内实时建造与红石验证**：支持写前日志事务回滚、真游戏刻端口级红石测试及独立红石加速时钟。 | 当前对容器类方块实体 NBT（除比较器外）支持有限，更侧重工程建筑与红石电路验证。 |
 | **[mcpfabric](https://github.com/denfry/mcpfabric)** | Fabric / NeoForge Mod + TS MCP | **全能游戏交互 / 自动化测服代理**：暴露 90+ 控制工具与有限授权监督模式（Supervised），适合让 AI 在真实客户端内探索、交互与测服。 | 工具面偏向全能游戏代理而非纯离线建筑编译器，高阶建造依赖在途放置状态机。 |
 | **[smartbuilder](https://github.com/xuebogod-lab/smartbuilder)** | NeoForge `1.21.1` 单 Mod（`MIT`） | **零配置单机整合包玩家**：无需部署外部 MCP 客户端，游戏内直连 LLM、支持 Ponder 风格 3D 预览与蓝图加农炮自动施工。 | ⚠️ 存在服务端蓝图包未鉴权与明文存 Key 问题（见其 Issues #1/#2），**仅限单机或亲友测试服，切勿装入公开多人服务器**。 |
@@ -214,11 +216,12 @@ Ouranix 主要给需要确定性编译、独立物理验收、原子回滚和原
 
 ---
 
-## 许可证
+## 许可证与免责声明
 
 - Copyright (c) 2026 Ouranix Contributors.
 - 引擎核心（`src/`、`crates/`）与内嵌 Studio（`web/`）基于 **[GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)](LICENSE)** 开源。
 - **两项明确豁免（详见 [`LICENSE-EXCEPTIONS.md`](LICENSE-EXCEPTIONS.md) 与 [`LICENSE`](LICENSE) 第 7 条附加许可）**：
   - **用户创作产物完全豁免**：所有使用 Ouranix 生成的建筑、存档、原理图、渲染成图/视频、BOM、配方及导出展厅/蓝图 HTML/数据包均不受 AGPL 传染约束，创作者保留 100% 版权并可自由用于商业或非商业用途。
   - **校验器与评测套件 `MIT` 豁免**：`bench/`、`examples/tasks/suite_v1/`、`tasks/`、`scripts/verify_web.py` 与 `scripts/blind_eval_web.py` 额外授予 **[MIT 协议](bench/LICENSE)**，任意开源或商业项目、外部评测者均可零 AGPL 义务自由复用、集成进 CI 或独立分叉。
+- **免责声明与 AI API 费用**：软件按现状提供（AS IS），不提供任何担保，作者不对因使用本软件造成的损失负责。使用本软件接入外部大模型或 AI Agent 产生的 **AI API 费用、订阅额度及 Token 损耗均由使用者自行承担，作者不对任何开销或损耗负责**。
 - 本软件非 Minecraft 官方产品，与 Mojang AB / Microsoft 无关。

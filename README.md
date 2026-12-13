@@ -3,6 +3,7 @@
 **English** | [简体中文](README.zh-CN.md)
 
 > **Release Channels**: GitHub Pre-releases (hyphenated tags) are the testing channel. Daily stable builds are posted in **QQ Group `1134551346`**, and GitHub `Latest` tracks promoted stable releases.
+> **Disclaimer & AI API Cost Notice**: This software is provided **AS IS**, without warranty of any kind, and the authors are not liable for any damages or losses arising from its use. All third-party **AI API fees, subscription quotas, and token consumption** incurred when connecting external models/agents are solely the user's responsibility; the authors are not liable for any API spend or token burn.
 
 **A local Rust voxel engine for verifiable Minecraft architecture, built for AI agents and technical builders.**
 
@@ -166,6 +167,7 @@ Ouranix focuses on deterministic offline compilation, independent verification, 
 | Project | Tech Stack / License | Best For | Notes & Caveats |
 | :--- | :--- | :--- | :--- |
 | **[BuilderMCP](https://github.com/IAFEnvoy/BuilderMCP)** | Tauri 2 + Three.js + Rust MCP (`AGPL-3.0`) | **Modded block desktop editor**: native resource pack & mod JAR import (including Create connected textures), palette picking, and Jigsaw preview for human-led + AI-assisted editing. | Local MCP listens on `127.0.0.1:38741` for read/write without token authentication; use only on a trusted local single-user machine. |
+| **[Archivox](https://github.com/ariamather/Archivox)** | TypeScript + Tauri (Rust) + MCP (`Apache-2.0`) | **3D architectural workbench & node-based agent workflow**: live X/Y/Z cross-section slicing, isolated part rework, visual workflow templates, and modded/sub-voxel (Create / Copycats+) material libraries, exporting `.voxelproj`, `.litematic`, `.schem`, `.nbt`, `.mcfunction`, Java `1.20.1` saves, and Bedrock formats. | Primarily targets Java `1.20.1` for vanilla assets and world export; desktop app (Windows x64 / Apple Silicon macOS) is recommended for the built-in local MCP relay (Linux uses source build or self-hosted web bundle). |
 | **[mc-architect-mcp](https://github.com/AnctyEnly453/mc-architect-mcp)** | Fabric `1.21.11` Mod + TS MCP | **In-game live building & redstone verification**: WAL transactional rollback, real game-tick port-level redstone tests, and an independent redstone tick accelerator. | Limited support for container block-entity NBT (beyond comparators); geared more toward technical builds and redstone circuits. |
 | **[mcpfabric](https://github.com/denfry/mcpfabric)** | Fabric / NeoForge Mod + TS MCP | **General-purpose gameplay / automated server-testing agent**: exposes 90+ control tools with a Supervised approval mode for exploring, interacting, and testing inside a live client. | Tool surface targets full gameplay automation rather than offline architectural compilation; complex builds rely on an in-flight placement state machine. |
 | **[smartbuilder](https://github.com/xuebogod-lab/smartbuilder)** | NeoForge `1.21.1` single Mod (`MIT`) | **Zero-setup single-player modpack users**: connects directly to an LLM in-game without an external MCP client, with Ponder-style 3D preview and schematicannon auto-construction. | ⚠️ Unauthenticated server-side schematic packet & plaintext API key storage (see Issues #1/#2); **single-player or private test servers only — never install on public multiplayer servers**. |
@@ -214,11 +216,12 @@ Special thanks to all 12 supporters who sponsored **Ouranix** on [Afdian (Chthol
 
 ---
 
-## License
+## License & Disclaimer
 
 - Copyright (c) 2026 Ouranix Contributors.
 - Core engine (`src/`, `crates/`) and Studio (`web/`) are licensed under **[GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)](LICENSE)**.
 - **Explicit Exemptions ([`LICENSE-EXCEPTIONS.md`](LICENSE-EXCEPTIONS.md) & [`LICENSE`](LICENSE) Section 7)**:
   - **User-Created Outputs**: All builds, saves, schematics, renders, videos, BOMs, recipes, and exported HTML/blueprint/datapack outputs generated with Ouranix are **100% exempt from AGPL copyleft** and remain 100% owned by their creators for commercial or non-commercial use.
   - **Verifier & Benchmark Suite (`MIT`)**: `bench/`, `examples/tasks/suite_v1/`, `tasks/`, `scripts/verify_web.py`, and `scripts/blind_eval_web.py` are additionally licensed under the **[MIT License](bench/LICENSE)** so any third-party project, CI pipeline, or evaluator can reuse or fork them without AGPL obligations.
+- **Disclaimer & AI API Costs**: This software is provided **AS IS**, without warranty of any kind, and the authors are not liable for any damages or losses arising from its use. All third-party **AI API fees, subscription quotas, and token consumption** incurred by connecting external AI models or agents must be borne by the user; the authors assume no responsibility for any API costs or token loss/overhead.
 - Not an official Minecraft product; not approved by or associated with Mojang AB or Microsoft.

@@ -3,7 +3,8 @@
 > **适用平台**：Windows x64、Linux x64（glibc 2.35+）与 macOS Universal（Apple Silicon + Intel）
 > **支持 MC Java 版本**：`1.20.1` / `1.21.1` / **`1.21.11`（默认）** / `26.3` + Litematica `v6` / `v7`  
 > **离线网页版 Ore UI 手册**：启动引擎后访问 `http://127.0.0.1:7860/manual` ｜ 独立零依赖人类保姆手册（直接双击打开）：[`docs/manual.html`](./manual.html)  
-> **交流群与文档**：QQ 交流群 **`1134551346`** ｜ [客观基准与独立校验 (`BENCHMARK.md`)](../BENCHMARK.md) ｜ [AI Agent 入口 (`llms.txt`)](../llms.txt)
+> **交流群与文档**：QQ 交流群 **`1134551346`** ｜ [客观基准与独立校验 (`BENCHMARK.md`)](../BENCHMARK.md) ｜ [AI Agent 入口 (`llms.txt`)](../llms.txt)  
+> **免责声明与 AI 费用提示**：软件按现状提供（AS IS），不提供任何担保，作者不对因使用本软件造成的损失负责。接入第三方 AI 模型 / Agent 所产生的 **AI API 调用费用、订阅额度与 Token 损耗均需自行承担，作者不对任何开销或损耗负责**。
 
 ---
 
