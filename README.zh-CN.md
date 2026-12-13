@@ -161,19 +161,21 @@ ouranix serve --allow-remote --auth-token "your-strong-random-secret"
 
 ## 生态与选型参考
 
-Ouranix 主要给需要确定性编译、独立物理验收、原子回滚和原存档写回的 AI Agent 开发者、服务器主、地图作者与技术向玩家用。如果你需要别的工作流形态，社区里还有这些同类项目可以按需选择：
+Ouranix 主要给需要确定性编译、独立物理验收、原子回滚和原存档写回的 AI Agent 开发者、服务器主、地图作者与技术向玩家用。如果你偏好不同的工作流（例如直接在游戏内实时调试红石、重度 Mod 方块可视化编辑、让 AI 扮演游戏内机器人，或免部署网页端在线生成），可以参考以下**源码公开且各自领域工程成熟度较高**的替代与互补项目：
 
-| 你的核心工作流 / 需求 | 项目 | 开源协议 / 形态 | 定位与特点 |
-| --- | --- | --- | --- |
-| **需要确定性编译、交叉校验、原子回滚与原存档 `.mca` 安全写回** | **Ouranix（本仓库）** | `AGPL-3.0-or-later`（`bench/` 附 `MIT` 豁免） | 确定性体素编译 · 物理审计与自动修复 · `bench/verify.py`（`MIT`）交叉校验器 · 多分支选稿 · `.litematic` / `.schem` / `.mca` 无损导出 |
-| 需要桌面 3D 交互编辑器 + 本机 MCP 共享撤销、全局资源包与基岩版 `.mcstructure` | [BuilderMCP（方块工坊）](https://github.com/IAFEnvoy/BuilderMCP) | `AGPL-3.0`（开源 Tauri 2 + Three.js 桌面端） | 完整交互式 3D 建筑编辑器 + 本机 MCP，支持模组方块检索/收藏、Java `.nbt` / `.litematic` 与基岩版 `.mcstructure`、操作录制回放与透明 PNG 导出 |
-| 导入地形投影后用自然语言生成单体或建筑群 `.litematic` 投影 | [梦绘（menghuigit）](https://github.com/chaijiaxiugou/menghuigit) | `GPL-3.0`（开源 Python 本地生成器） | 聚焦导入地形后的自然语言建筑生成（中式/中世纪/现代）与可选施工打样，输出 `.litematic` |
-| 直接在游戏内边玩边建，不想切出到外部 MCP / CLI | [SmartBuilder](https://github.com/xuebogod-lab/smartbuilder) | `MIT`（开源 NeoForge `1.21.1` 模组） | 游戏内独立模组，在运行中的 Minecraft 世界里直接进行 AI 辅助建筑规划与施工 |
-| 偏好专用 3D 建筑工作台与 Agent 协作体验 | [Archivox](https://github.com/ariamather/Archivox) | 闭源工作台 | 面向 Minecraft 建筑的 3D 工作台交互与 Agent 工作流 |
-| 想要零安装网页端直接在线生成，不想折腾本地环境 | [像素景构（PixelBuilder）](https://pixelbuilder.cn/) | 源码可见网页端在线服务（可持续性未知） | 网页端在线生成、无需本地部署；目前无充值入口，长期运营与维护可持续性未知 |
+| 项目 | 技术栈 / 开源协议 | 适用场景 | 使用注意 |
+| :--- | :--- | :--- | :--- |
+| **[BuilderMCP](https://github.com/IAFEnvoy/BuilderMCP)** | Tauri 2 + Three.js + Rust MCP（`AGPL-3.0`） | **Mod 方块桌面编辑器**：原生支持导入资源包与 Mod JAR（含 Create 连接纹理）、色彩选材与 Jigsaw 预览，适合“人类主控 + AI 辅助”桌面修图。 | 本地 MCP 默认监听 `127.0.0.1:38741` 读写且无 Token 鉴权，建议仅在受信任的本机单人环境下启用。 |
+| **[mc-architect-mcp](https://github.com/AnctyEnly453/mc-architect-mcp)** | Fabric `1.21.11` Mod + TS MCP | **游戏内实时建造与红石验证**：支持写前日志事务回滚、真游戏刻端口级红石测试及独立红石加速时钟。 | 当前对容器类方块实体 NBT（除比较器外）支持有限，更侧重工程建筑与红石电路验证。 |
+| **[mcpfabric](https://github.com/denfry/mcpfabric)** | Fabric / NeoForge Mod + TS MCP | **全能游戏交互 / 自动化测服代理**：暴露 90+ 控制工具与有限授权监督模式（Supervised），适合让 AI 在真实客户端内探索、交互与测服。 | 工具面偏向全能游戏代理而非纯离线建筑编译器，高阶建造依赖在途放置状态机。 |
+| **[smartbuilder](https://github.com/xuebogod-lab/smartbuilder)** | NeoForge `1.21.1` 单 Mod（`MIT`） | **零配置单机整合包玩家**：无需部署外部 MCP 客户端，游戏内直连 LLM、支持 Ponder 风格 3D 预览与蓝图加农炮自动施工。 | ⚠️ 存在服务端蓝图包未鉴权与明文存 Key 问题（见其 Issues #1/#2），**仅限单机或亲友测试服，切勿装入公开多人服务器**。 |
+| **[menghuigit（梦绘）](https://github.com/chaijiaxiugou/menghuigit)** | Python + 本地 Web（`GPL-3.0`） | **轻量离线投影党**：无需接入 MCP，导入 `.litematic` 地形后通过网页端快速生成中式/中世纪/现代风格建筑投影。 | 无本地鉴权且 1.21 方块预览配色有限（见其 Issues），建议在受信任本机搭配 Chromium 浏览器导出。 |
+| **[像素景构（PixelBuilder）](https://pixelbuilder.cn/)** | 源码可见网页端在线服务 | **零安装网页端在线生成**：不想折腾本地部署环境时，可直接通过浏览器网页端在线生成建筑。 | 目前无充值入口，长期运营与维护可持续性未知。 |
+
+> **收录标准**：仅收录**源码公开可见可审计**且具备完整闭环的项目；不收录只发黑盒二进制包的“伪开源”工具、已停更外壳及存在严重未修复安全缺陷的原型。
 
 **产品边界（明确不做）**：
-- **不做游戏内实时 Mod MCP**：游戏内边玩边建的实时施工归属 `SmartBuilder` 等客户端 Mod 赛道；Ouranix 专注离线可审计、可回滚、可批量写回的体素引擎，避免与 MC 客户端版本和 Mod 加载器强绑定。
+- **不做游戏内实时 Mod MCP**：游戏内边玩边建的实时施工归属 `mc-architect-mcp`、`mcpfabric`、`smartbuilder` 等客户端 Mod 赛道；Ouranix 专注离线可审计、可回滚、可批量写回的体素引擎，避免与 MC 客户端版本和 Mod 加载器强绑定。
 - **不做原生基岩版 `.mcstructure` 直出**：基岩版结构可由 `.litematic` / `.schem` / `.mca` 经 Chunker 等通用工具转换，不在本引擎内另行维护基岩版结构直出。
 - **不做外延周边工具**：明确不做 YSM 建模、Minecraft Mod 编写、光影包与皮肤制作工具。
 
