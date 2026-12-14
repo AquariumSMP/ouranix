@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢反馈！请尽量填写复现环境与截图，帮助我们快速定位问题（也可加入 **QQ 交流群 `1134551346`** 实时沟通）。若可提供最小复现投影（`< 200 KB`）或 `.recipe.json`，也欢迎参考 [`repro/`](../../repro/README.md) 提 PR。
-        Thanks for reporting! Please include environment details and screenshots when possible (QQ Group: `1134551346`), or submit a minimal `< 200 KB` reproducer under [`repro/`](../../repro/README.md).
+        感谢反馈！请尽量填写复现环境与截图，帮助我们快速定位问题（也可加入 **QQ 交流群 `451249033`** 实时沟通）。若可提供最小复现投影（`< 200 KB`）或 `.recipe.json`，也欢迎参考 [`repro/`](../../repro/README.md) 提 PR。
+        Thanks for reporting! Please include environment details and screenshots when possible (QQ Group: `451249033`), or submit a minimal `< 200 KB` reproducer under [`repro/`](../../repro/README.md).
 
   - type: dropdown
     id: area

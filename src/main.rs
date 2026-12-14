@@ -1205,7 +1205,7 @@ async fn main() {
                         );
                     } else {
                         println!(
-                            "[OK] Diagnostic bundle written to {} ({} bytes | live_server={} | tool_calls={} | corrupted_worlds={})\n     Attach this ZIP to your GitHub Issue or QQ Group 1134551346 (contains zero secrets or world dumps).",
+                            "[OK] Diagnostic bundle written to {} ({} bytes | live_server={} | tool_calls={} | corrupted_worlds={})\n     Attach this ZIP to your GitHub Issue or QQ Group 451249033 (contains zero secrets or world dumps).",
                             out_path.display(),
                             bytes.len(),
                             live_reached,

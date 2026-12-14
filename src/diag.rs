@@ -5,7 +5,7 @@
 //!
 //! Packages `doctor.json`, the redacted 50-entry tool call ring buffer (`tool_calls_ring.json`),
 //! environment/world health metadata, `audit_tail.jsonl` (last 200 lines), and `atlas_diag.json`
-//! into a single self-contained `.zip` safe to attach to GitHub Issues or QQ Group `1134551346`.
+//! into a single self-contained `.zip` safe to attach to GitHub Issues or QQ Group `451249033`.
 //! Zero user secrets, tokens, or voxel world dumps are included.
 
 use crate::audit_log::{TOOL_CALL_RING_CAPACITY, ToolCallRingEntry};
@@ -160,7 +160,7 @@ pub fn build_diag_zip_bytes(input: &DiagBundleInput) -> Result<Vec<u8>, String> 
         let readme = format!(
             "Ouranix Diagnostic Bundle (v{})\n\
              ================================================================\n\
-             Safe to share in GitHub Issues or QQ Group 1134551346.\n\
+             Safe to share in GitHub Issues or QQ Group 451249033.\n\
              - Contains NO auth tokens, NO passwords, NO Mojang textures, and NO world voxel data.\n\
              \n\
              Included files:\n\

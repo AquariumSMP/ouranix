@@ -108,4 +108,4 @@ Do not invent tool names; call `ouranix_discover_tools(domain=...)` or inspect `
 - Security Model: `docs/SECURITY.md`
 - Pure-TCP Zero-Dependency Python SDK: `scripts/ouranix_tcp.py`
 - Official Skills (13 total: `ouranix_minimal` ~3 KB frontier contract + 3 architect + 8 style + `ouranix_weak`): `skills/`
-- Community Support: QQ Group `1134551346`
+- Community Support: QQ Group `451249033`

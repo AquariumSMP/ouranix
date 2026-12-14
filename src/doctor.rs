@@ -560,7 +560,7 @@ pub fn format_doctor_human(r: &DoctorReport) -> String {
 
     lines.push("------------------------------------------------------------------------".into());
     lines.push(
-        "Need help? Export a diagnostic bundle with `ouranix diag` and attach it to a GitHub Issue or QQ Group 1134551346."
+        "Need help? Export a diagnostic bundle with `ouranix diag` and attach it to a GitHub Issue or QQ Group 451249033."
             .into(),
     );
     lines.join("\n")
@@ -607,7 +607,7 @@ mod tests {
         assert!(report.gpu.fallback_cpu);
         let human = format_doctor_human(&report);
         assert!(human.contains("Ouranix Doctor"));
-        assert!(human.contains("1134551346"));
+        assert!(human.contains("451249033"));
 
         drop(occupied);
         let _ = fs::remove_dir_all(&tmp);

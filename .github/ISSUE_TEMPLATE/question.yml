@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        欢迎提问！发帖前建议先查看 [使用手册 (MANUAL.md)](https://github.com/ChthollySeniorious1105/ouranix/blob/main/docs/MANUAL.md) 与 [README](https://github.com/ChthollySeniorious1105/ouranix/blob/main/README.md)；也可以直接加入 **QQ 交流群 `1134551346`** 获取实时排查与社区支持。
-        Welcome! Please check [MANUAL.md](https://github.com/ChthollySeniorious1105/ouranix/blob/main/docs/MANUAL.md) first if you haven't already, or join QQ Group `1134551346` for community support.
+        欢迎提问！发帖前建议先查看 [使用手册 (MANUAL.md)](https://github.com/ChthollySeniorious1105/ouranix/blob/main/docs/MANUAL.md) 与 [README](https://github.com/ChthollySeniorious1105/ouranix/blob/main/README.md)；也可以直接加入 **QQ 交流群 `451249033`** 获取实时排查与社区支持。
+        Welcome! Please check [MANUAL.md](https://github.com/ChthollySeniorious1105/ouranix/blob/main/docs/MANUAL.md) first if you haven't already, or join QQ Group `451249033` for community support.
 
   - type: dropdown
     id: topic

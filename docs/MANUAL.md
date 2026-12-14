@@ -3,7 +3,7 @@
 > **适用平台**：Windows x64、Linux x64（glibc 2.35+）与 macOS Universal（Apple Silicon + Intel）
 > **支持 MC Java 版本**：`1.20.1` / `1.21.1` / **`1.21.11`（默认）** / `26.3` + Litematica `v6` / `v7`  
 > **离线网页版 Ore UI 手册**：启动引擎后访问 `http://127.0.0.1:7860/manual` ｜ 独立零依赖人类保姆手册（直接双击打开）：[`docs/manual.html`](./manual.html)  
-> **交流群与文档**：QQ 交流群 **`1134551346`** ｜ [客观基准与独立校验 (`BENCHMARK.md`)](../BENCHMARK.md) ｜ [AI Agent 入口 (`llms.txt`)](../llms.txt)  
+> **交流群与文档**：QQ 交流群 **`451249033`** ｜ [客观基准与独立校验 (`BENCHMARK.md`)](../BENCHMARK.md) ｜ [AI Agent 入口 (`llms.txt`)](../llms.txt)  
 > **免责声明与 AI 费用提示**：软件按现状提供（AS IS），不提供任何担保，作者不对因使用本软件造成的损失负责。接入第三方 AI 模型 / Agent 所产生的 **AI API 调用费用、订阅额度与 Token 损耗均需自行承担，作者不对任何开销或损耗负责**。
 
 ---
@@ -521,7 +521,7 @@ ouranix serve --host 127.0.0.1 --allow-remote --trusted-proxy --auth-token my_se
 **Q9. 导出 60fps MP4 环绕/生长视频提示找不到 `ffmpeg`，或遇到异常如何快速排查反馈？**  
 1. 运行 **`ouranix doctor`** 一键检查 `ffmpeg`、`client_jars/`、GPU/CPU 回退、端口 `7860/7861` 占用、`data_dir` 权限与损坏工程文件；若缺失 `ffmpeg`，按输出指引安装即可（不影响静态 PNG / 3D 视口 / 投影导出）。  
 2. 若单个 `.ouranix` 存档损坏导致旧工程异常，启动时引擎会自动跳过损坏文件；也可执行 **`ouranix serve --safe-mode`** 跳过第三方模组与旧会话安全启动。  
-3. 提 Bug 或进 **QQ 交流群 `1134551346`** 求助前，运行 **`ouranix diag`** 导出脱敏诊断包 `.zip`（含 `doctor.json` + 最近 50 次工具调用环缓 + 脱敏日志，不含任何密钥或世界体素），直接附在 Issue 或发群即可大幅缩短定位时间。
+3. 提 Bug 或进 **QQ 交流群 `451249033`** 求助前，运行 **`ouranix diag`** 导出脱敏诊断包 `.zip`（含 `doctor.json` + 最近 50 次工具调用环缓 + 脱敏日志，不含任何密钥或世界体素），直接附在 Issue 或发群即可大幅缩短定位时间。
 
 **Q10. 为什么 Ouranix 不内置离线 Minecraft 室内刷怪光照（`BlockLight` 0–15 衰减）自动审计？**  
 Minecraft 的实际亮度由服务端按版本与 Mod Java 逻辑动态决定（包含条件态发光方块如 `lit=true/false` 炉具、灯笼/蜡烛状态以及第三方模组 `.jar` 中仅存在于 Java 字节码 `BlockBehaviour.Properties.lightLevel` 的自定义光源），离线静态引擎既无法可靠反推所有 Mod 的精确亮度表，也无意复刻完整服务端光照引擎。室内防刷怪与光影效果请以导出进游戏实机客户端（如按 `F3` / `Light Overlay` 模组）为准。

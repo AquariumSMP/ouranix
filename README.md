@@ -2,7 +2,8 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-> **Release Channels**: GitHub Pre-releases (hyphenated tags) are the testing channel. Daily stable builds are posted in **QQ Group `1134551346`**, and GitHub `Latest` tracks promoted stable releases.
+> **Release Channels**: GitHub Pre-releases (hyphenated tags) are the testing channel. Daily stable builds are posted in **QQ Group `451249033`**, and GitHub `Latest` tracks promoted stable releases.  
+> **Plain-Language Overview**: Curious about what this project actually does without diving deep into the technical details? Read the plain-language explainer (zh-CN): https://bestchtholly.com/posts/ouranix-explained-plainly/  
 > **Disclaimer & AI API Cost Notice**: This software is provided **AS IS**, without warranty of any kind, and the authors are not liable for any damages or losses arising from its use. All third-party **AI API fees, subscription quotas, and token consumption** incurred when connecting external models/agents are solely the user's responsibility; the authors are not liable for any API spend or token burn.
 
 **A local Rust voxel engine for verifiable Minecraft architecture, built for AI agents and technical builders.**
@@ -187,7 +188,7 @@ Ouranix focuses on deterministic offline compilation, independent verification, 
 
 ## Community & Documentation
 
-- **QQ Group: `1134551346`** (troubleshooting, build showcases, release alerts) · **GitHub**: [Issues](https://github.com/ChthollySeniorious1105/ouranix/issues) · **Videos**: [`docs/VIDEOS.md`](docs/VIDEOS.md)
+- **QQ Group: `451249033`** (troubleshooting, build showcases, release alerts) · **GitHub**: [Issues](https://github.com/ChthollySeniorious1105/ouranix/issues) · **Videos**: [`docs/VIDEOS.md`](docs/VIDEOS.md)
 - **Contribute (No Rust Required)**: [`showcase/`](showcase/README.md) (build showcases) | [`repro/`](repro/README.md) (minimal `< 200 KB` bug reproducers) | [`tasks/`](tasks/README.md) (external `verify.py` benchmark tasks) | [`skills/`](skills/README.md) (architectural style skills) | [`bench/reports/`](bench/reports/README.md) (independent third-party benchmark reruns)
 - **Documentation**: [`docs/manual.html`](docs/manual.html) (standalone offline Ore UI human manual, zh-CN — download & open in browser) | [`docs/MANUAL.md`](docs/MANUAL.md) (full technical manual) | [`CHANGELOG.md`](CHANGELOG.md) (release history) | [`docs/BRAND.md`](docs/BRAND.md) (brand & license lineage) | [`docs/FAQ.md`](docs/FAQ.md) (engineering FAQ, zh-CN) | [`BENCHMARK.md`](BENCHMARK.md) (objective benchmarks & independent verifier) | [`llms.txt`](llms.txt) (agent entrypoint) | [`docs/DESIGN.md`](docs/DESIGN.md) (design trade-offs) | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (architecture) | [`docs/SECURITY.md`](docs/SECURITY.md) (security) | [`docs/PROVENANCE.md`](docs/PROVENANCE.md) (provenance & compliance) | [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) (contributing) | [`TODO.md`](TODO.md) (roadmap)
 

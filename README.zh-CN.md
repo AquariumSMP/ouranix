@@ -2,7 +2,8 @@
 
 [English](README.md) | **简体中文**
 
-> **发布通道说明**：GitHub 带后缀的 Pre-release 为测试通道；**每日稳定版**在 **QQ 交流群 `1134551346`** 同步推送，GitHub `Latest` 仅指向转正的稳定版。
+> **发布通道说明**：GitHub 带后缀的 Pre-release 为测试通道；**每日稳定版**在 **QQ 交流群 `451249033`** 同步推送，GitHub `Latest` 仅指向转正的稳定版。  
+> **通俗速览**：如果您不想很深了解这个项目但是又对这个项目干了什么很好奇，请查阅 https://bestchtholly.com/posts/ouranix-explained-plainly/  
 > **免责声明与 AI 费用提示**：软件按现状提供（AS IS），不提供任何担保，作者不对因使用本软件造成的损失负责。接入第三方 AI 模型 / Agent 所产生的 **AI API 调用费用、订阅额度与 Token 损耗均需自行承担，作者不对任何费用消耗或损耗负责**。
 
 **面向 AI Agent 与技术型创作者的本地可验证 Minecraft 建筑引擎。**
@@ -13,7 +14,7 @@
 | --- | --- |
 | ![Jiangnan Courtyard Pavilion](docs/images/showcase_jiangnan_cleanroom.png) | ![Gothic Cathedral](docs/images/showcase_gothic_cleanroom.png) |
 
-[下载预编译包](https://github.com/ChthollySeniorious1105/ouranix/releases/latest) ｜ [快速启动与 MCP 接入](#快速启动与-mcp-接入) ｜ [人类保姆手册 (HTML)](docs/manual.html) ｜ [基准评测与独立校验](BENCHMARK.md) ｜ [生态与选型参考](#生态与选型参考) ｜ [`llms.txt`](llms.txt) ｜ [FAQ](docs/FAQ.md) ｜ [QQ 交流群：1134551346](#社区与文档)
+[下载预编译包](https://github.com/ChthollySeniorious1105/ouranix/releases/latest) ｜ [快速启动与 MCP 接入](#快速启动与-mcp-接入) ｜ [人类保姆手册 (HTML)](docs/manual.html) ｜ [基准评测与独立校验](BENCHMARK.md) ｜ [生态与选型参考](#生态与选型参考) ｜ [`llms.txt`](llms.txt) ｜ [FAQ](docs/FAQ.md) ｜ [QQ 交流群：451249033](#社区与文档)
 
 > **为什么不做端到端 3D 体素扩散，而改走确定性编译？（前期失败复盘：[`MCVoxelAI`](https://github.com/ChthollySeniorious1105/MCVoxelAI)）**：做 Ouranix 之前，我们在 32 GB 单卡上训了四代原生 3D 体素扩散模型（`GeoVAE3D` 30.7M / `97.71%` IoU、`GeoDiT3D-B` 211.8M / 15,000 步、`VoxelPainter3D` 37.8M），结果还是过不了 Minecraft 的可建造底线：只要有 2–3% 的单格误差，楼梯朝向/正反、屋脊和室内通道就会坏掉，而且版权干净的 3D 数据集也很缺。失败过程按 MIT 协议开源在 [`ChthollySeniorious1105/MCVoxelAI`](https://github.com/ChthollySeniorious1105/MCVoxelAI)，这也是 Ouranix 把 AI 规划、确定性 Rust 编译和独立物理验收拆开做的原因。  
 > **独立交叉校验与评测口径**：零依赖 `.litematic` / `.schem` 交叉校验器 [`bench/verify.py`](bench/verify.py) + 20 题评测脚本 [`bench/eval_agents.py`](bench/eval_agents.py)（通过 [`bench/LICENSE`](bench/LICENSE) 额外授予 **MIT 许可豁免**，任意外部工具均可无 AGPL 顾虑复用或分叉；详见 [`BENCHMARK.md`](BENCHMARK.md)）。**只有 hash 匹配的版本才叫 Ouranix Cross-Checker**（每版官方 SHA-256 清单见 [`bench/SHA256SUMS.txt`](bench/SHA256SUMS.txt) / [`bench/CROSS_CHECKER_SHA256.json`](bench/CROSS_CHECKER_SHA256.json)，附 `known-good` / `known-bad` 测试向量 [`bench/vectors/`](bench/vectors/README.md)，运行 `python bench/checksums.py --verify` 一键核验）。*本评测为推荐产品配置栈对照，非裸模型榜；L0/L1 为作者自跑，当前 L3 盲评（`203` 票 / `12` 独立浏览器）属早期种子样本。*
@@ -187,7 +188,7 @@ Ouranix 主要给需要确定性编译、独立物理验收、原子回滚和原
 
 ## 社区与文档
 
-- **QQ 交流群：`1134551346`**（问题排查、作品分享、版本更新通知） · **视频归档**：[`docs/VIDEOS.md`](docs/VIDEOS.md)
+- **QQ 交流群：`451249033`**（问题排查、作品分享、版本更新通知） · **视频归档**：[`docs/VIDEOS.md`](docs/VIDEOS.md)
 - **低门槛社区贡献（无需会 Rust）**：[`showcase/`](showcase/README.md)（建筑案例） ｜ [`repro/`](repro/README.md)（最小 `< 200 KB` Bug 复现） ｜ [`tasks/`](tasks/README.md)（外部盲测题库） ｜ [`skills/`](skills/README.md)（风格 Skill） ｜ [`bench/reports/`](bench/reports/README.md)（第三方独立复跑）
 - **文档直达**：[`docs/manual.html`](docs/manual.html)（新·独立人类保姆手册，下载双击浏览器直读） ｜ [`docs/MANUAL.md`](docs/MANUAL.md)（完整技术手册） ｜ [`CHANGELOG.md`](CHANGELOG.md)（版本演进） ｜ [`docs/BRAND.md`](docs/BRAND.md)（更名与协议脉络） ｜ [`docs/FAQ.md`](docs/FAQ.md)（常见问题与设计说明） ｜ [`BENCHMARK.md`](BENCHMARK.md)（客观基准与独立校验） ｜ [`llms.txt`](llms.txt)（AI 入口） ｜ [`docs/DESIGN.md`](docs/DESIGN.md)（设计取舍） ｜ [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)（架构） ｜ [`docs/SECURITY.md`](docs/SECURITY.md)（安全） ｜ [`docs/PROVENANCE.md`](docs/PROVENANCE.md)（溯源合规） ｜ [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md)（贡献指南） ｜ [`TODO.md`](TODO.md)（路线图）
 
