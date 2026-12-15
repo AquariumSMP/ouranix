@@ -583,17 +583,17 @@ fn test_parse_and_eval_multipart_when_and_or_pipe_conditions() {
     );
 
     let props1 = parse_spec_props("testmod:fence[north=tall,west=true,waterlogged=true,up=true]");
-    assert!(eval_when(&clauses[0].0, &props1, &declared));
-    assert!(eval_when(&clauses[1].0, &props1, &declared));
-    assert!(eval_when(&clauses[2].0, &props1, &declared));
-    assert!(eval_when(&clauses[3].0, &props1, &declared));
+    assert!(eval_when("fence", &clauses[0].0, &props1, &declared));
+    assert!(eval_when("fence", &clauses[1].0, &props1, &declared));
+    assert!(eval_when("fence", &clauses[2].0, &props1, &declared));
+    assert!(eval_when("fence", &clauses[3].0, &props1, &declared));
 
     let props2 =
         parse_spec_props("testmod:fence[north=none,east=false,west=false,waterlogged=false]");
-    assert!(eval_when(&clauses[0].0, &props2, &declared));
-    assert!(!eval_when(&clauses[1].0, &props2, &declared));
-    assert!(!eval_when(&clauses[2].0, &props2, &declared));
-    assert!(!eval_when(&clauses[3].0, &props2, &declared));
+    assert!(eval_when("fence", &clauses[0].0, &props2, &declared));
+    assert!(!eval_when("fence", &clauses[1].0, &props2, &declared));
+    assert!(!eval_when("fence", &clauses[2].0, &props2, &declared));
+    assert!(!eval_when("fence", &clauses[3].0, &props2, &declared));
 }
 
 #[test]

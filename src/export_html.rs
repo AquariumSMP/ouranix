@@ -132,7 +132,7 @@ fn build_showcase_template(
   <button class="pill" data-tod="twilight" onclick="setTod('twilight')">🌆 暮光</button>
   <button class="pill" data-tod="night" onclick="setTod('night')">🌙 夜景</button>
   <span class="sep"></span>
-  <button class="pill active" id="btnSpin" onclick="toggleSpin()">🔄 巡航</button>
+  <button class="pill" id="btnSpin" onclick="toggleSpin()">🔄 巡航</button>
   <button class="pill" onclick="resetCam()">🎯 复位</button>
 </div>
 <div class="brand-pill"><span class="brand-gem"></span><span>Built with <b>Ouranix Pro</b></span></div>
@@ -274,7 +274,7 @@ fn build_showcase_template(
   const radius = Math.max(8, Math.hypot(bMax[0]-bMin[0], bMax[1]-bMin[1], bMax[2]-bMin[2])*0.55);
   let target=[cx,cy,cz], yaw=0.72, pitch=0.42, dist=radius*2.25;
   let tTarget=[...target], tYaw=yaw, tPitch=pitch, tDist=dist;
-  let autoSpin=true, tod='sunset';
+  let autoSpin=false, tod='sunset';
 
   const TODS = {{
     day:      {{sun:[0.54,0.74,0.40], sunCol:[1.85,1.76,1.56], top:[0.14,0.36,0.78], hor:[0.62,0.78,0.95], amb:0.95}},
@@ -383,15 +383,18 @@ fn build_showcase_template(
       if(p.doubleSided) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE);
       if(p.isBlend){{
         gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+        gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3.0);
         gl.uniform1f(uAlphaCut, 0.0);
       }} else {{
         gl.disable(gl.BLEND); gl.depthMask(true);
+        gl.disable(gl.POLYGON_OFFSET_FILL);
         gl.uniform1f(uAlphaCut, 1.0);
       }}
       gl.uniform1f(uEmissive, p.isEmissive ? 1.0 : 0.0);
       gl.bindVertexArray(p.vao);
       gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, 0);
     }}
+    gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.depthMask(true);
     requestAnimationFrame(frame);
   }}
@@ -430,6 +433,18 @@ mod tests {
         let html = fs::read_to_string(&res.path).unwrap();
         assert!(html.contains("Built with <b>Ouranix Pro</b>"));
         assert!(html.contains("DecompressionStream('gzip')"));
+        assert!(
+            html.contains("let autoSpin=false"),
+            "Exported showcase HTML must not auto-rotate by default!"
+        );
+        assert!(
+            !html.contains(r#"class="pill active" id="btnSpin""#),
+            "Spin button must start inactive when autoSpin is off!"
+        );
+        assert!(
+            html.contains("POLYGON_OFFSET_FILL"),
+            "Translucent pass must enable polygonOffset to prevent waterlogged Z-fighting!"
+        );
         assert!(
             !html.contains("cdn.jsdelivr.net"),
             "Showcase HTML must be 100% offline zero-CDN!"

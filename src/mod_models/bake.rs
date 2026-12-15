@@ -219,10 +219,30 @@ pub fn parse_spec_props(full_spec: &str) -> BTreeMap<String, String> {
 }
 
 pub(super) fn default_prop_value<'a>(
+    block_local: &str,
     key: &str,
     declared: &'a BTreeMap<String, Vec<String>>,
 ) -> &'a str {
     if let Some(vals) = declared.get(key) {
+        // Mushroom blocks (`red_mushroom_block`, `brown_mushroom_block`, `mushroom_stem`) default all 6 faces to `true` (outer skin)!
+        if matches!(
+            block_local,
+            "red_mushroom_block" | "brown_mushroom_block" | "mushroom_stem"
+        ) && matches!(key, "up" | "down" | "north" | "south" | "east" | "west")
+            && vals.iter().any(|s| s == "true")
+        {
+            return "true";
+        }
+        // Lit-by-default blocks (`redstone_torch`, `redstone_wall_torch`, `campfire`, `soul_campfire`)
+        if key == "lit"
+            && matches!(
+                block_local,
+                "redstone_torch" | "redstone_wall_torch" | "campfire" | "soul_campfire"
+            )
+            && vals.iter().any(|s| s == "true")
+        {
+            return "true";
+        }
         // Wall & railing center posts default `up=true` in Minecraft (standalone wall/post has a center pillar!)
         if key == "up" && vals.iter().any(|s| s == "true") && !declared.contains_key("down") {
             let has_wall_arm = ["north", "south", "east", "west"].iter().any(|d| {
@@ -249,7 +269,18 @@ pub(super) fn default_prop_value<'a>(
             return "true";
         }
         for pref in [
-            "false", "none", "bottom", "straight", "single", "lower", "normal", "north", "y", "0",
+            "false",
+            "none",
+            "bottom",
+            "straight",
+            "north_south",
+            "compare",
+            "single",
+            "lower",
+            "normal",
+            "north",
+            "y",
+            "0",
             "1",
         ] {
             if let Some(found) = vals.iter().find(|s| s.as_str() == pref) {
@@ -264,19 +295,24 @@ pub(super) fn default_prop_value<'a>(
 }
 
 pub(super) fn eval_when(
+    block_local: &str,
     expr: &WhenExpr,
     spec_props: &BTreeMap<String, String>,
     declared: &BTreeMap<String, Vec<String>>,
 ) -> bool {
     match expr {
         WhenExpr::Always => true,
-        WhenExpr::And(subs) => subs.iter().all(|s| eval_when(s, spec_props, declared)),
-        WhenExpr::Or(subs) => subs.iter().any(|s| eval_when(s, spec_props, declared)),
+        WhenExpr::And(subs) => subs
+            .iter()
+            .all(|s| eval_when(block_local, s, spec_props, declared)),
+        WhenExpr::Or(subs) => subs
+            .iter()
+            .any(|s| eval_when(block_local, s, spec_props, declared)),
         WhenExpr::Match(pairs) => pairs.iter().all(|(k, allowed)| {
             let actual = spec_props
                 .get(k)
                 .map(|s| s.as_str())
-                .unwrap_or_else(|| default_prop_value(k, declared));
+                .unwrap_or_else(|| default_prop_value(block_local, k, declared));
             allowed.iter().any(|a| a == actual)
         }),
     }
@@ -289,7 +325,12 @@ pub(super) fn block_local_from_spec(full_spec: &str) -> &str {
 
 pub(super) fn is_preferred_default_val_for(block_local: &str, key: &str, v: &str) -> bool {
     if (key == "on" || key == "lit")
-        && (block_local.ends_with("_on") || block_local.ends_with("_lit"))
+        && (block_local.ends_with("_on")
+            || block_local.ends_with("_lit")
+            || matches!(
+                block_local,
+                "redstone_torch" | "redstone_wall_torch" | "campfire" | "soul_campfire"
+            ))
     {
         return v == "true";
     }
@@ -297,6 +338,8 @@ pub(super) fn is_preferred_default_val_for(block_local: &str, key: &str, v: &str
         v,
         "bottom"
             | "straight"
+            | "north_south"
+            | "compare"
             | "false"
             | "none"
             | "0"
@@ -357,7 +400,7 @@ impl ModBlockModelDef {
             }
             BlockstateRule::Multipart(clauses) => {
                 for (when, mref) in clauses {
-                    if eval_when(when, &spec_props, declared_props) {
+                    if eval_when(block_local, when, &spec_props, declared_props) {
                         chosen.push(*mref);
                     }
                 }

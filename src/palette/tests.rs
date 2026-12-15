@@ -199,9 +199,13 @@ fn vanilla_baked_models_for_chains_and_hanging_lanterns() {
             present_faces
         );
     }
-    // Hanging lantern specifically includes body + cap + 4 crossed ceiling chain link planes = 6 boxes!
+    // Hanging lantern includes body + cap + crossed ceiling chain link planes (4 boxes in Mojang JSON, 6 in clean-room fallback)!
     let hl = pal.get_or_insert("lantern[hanging=true]");
-    assert_eq!(pal.vis(hl).baked_model.as_ref().unwrap().boxes.len(), 6);
+    let expected_hl_boxes = if pal.vanilla_models.is_some() { 4 } else { 6 };
+    assert_eq!(
+        pal.vis(hl).baked_model.as_ref().unwrap().boxes.len(),
+        expected_hl_boxes
+    );
     // Brewing stand = 3 stone feet + central blaze rod + 3 radial arms = 7 boxes!
     let bs = pal.get_or_insert("brewing_stand");
     assert_eq!(pal.vis(bs).baked_model.as_ref().unwrap().boxes.len(), 7);
@@ -1059,16 +1063,34 @@ fn test_v185_vanilla_models_and_multiface_textures() {
     assert_ne!(pal.vis(pump).top_tile, pal.vis(pump).side_tile);
     assert_ne!(pal.vis(pump).side_tile, pal.vis(cp_e).side_tile);
     assert!(pal.vis(cp_e).is_full_cube && pal.vis(jl_w).is_full_cube);
+    let world_face_tile = |b: &crate::mod_models::BakedBox, target_world_face: usize| -> u16 {
+        let want = crate::mod_models::face_normal(target_world_face);
+        for fi in 0..6usize {
+            if !b.faces[fi].present {
+                continue;
+            }
+            let n0 = crate::mod_models::face_normal(fi);
+            let nw = if b.has_rot {
+                crate::mod_models::mat3_vec(b.rot, n0)
+            } else {
+                n0
+            };
+            if nw[0] * want[0] + nw[1] * want[1] + nw[2] * want[2] > 0.99 {
+                return b.faces[fi].tile;
+            }
+        }
+        panic!("missing world face {}", target_world_face);
+    };
     let cp_box = &pal.vis(cp_e).baked_model.as_ref().unwrap().boxes[0];
-    assert_eq!(cp_box.faces[FACE_EAST].tile, pal.vis(cp_e).side_tile);
-    assert_eq!(cp_box.faces[FACE_NORTH].tile, pal.vis(pump).side_tile);
-    assert_eq!(cp_box.faces[FACE_SOUTH].tile, pal.vis(pump).side_tile);
-    assert_eq!(cp_box.faces[FACE_WEST].tile, pal.vis(pump).side_tile);
-    assert_eq!(cp_box.faces[FACE_UP].tile, pal.vis(pump).top_tile);
-    assert_eq!(cp_box.faces[FACE_DOWN].tile, pal.vis(pump).top_tile);
+    assert_eq!(world_face_tile(cp_box, FACE_EAST), pal.vis(cp_e).side_tile);
+    assert_eq!(world_face_tile(cp_box, FACE_NORTH), pal.vis(pump).side_tile);
+    assert_eq!(world_face_tile(cp_box, FACE_SOUTH), pal.vis(pump).side_tile);
+    assert_eq!(world_face_tile(cp_box, FACE_WEST), pal.vis(pump).side_tile);
+    assert_eq!(world_face_tile(cp_box, FACE_UP), pal.vis(pump).top_tile);
+    assert_eq!(world_face_tile(cp_box, FACE_DOWN), pal.vis(pump).top_tile);
     let jl_box = &pal.vis(jl_w).baked_model.as_ref().unwrap().boxes[0];
-    assert_eq!(jl_box.faces[FACE_WEST].tile, pal.vis(jl_w).side_tile);
-    assert_eq!(jl_box.faces[FACE_EAST].tile, pal.vis(pump).side_tile);
+    assert_eq!(world_face_tile(jl_box, FACE_WEST), pal.vis(jl_w).side_tile);
+    assert_eq!(world_face_tile(jl_box, FACE_EAST), pal.vis(pump).side_tile);
     assert_ne!(pal.vis(mel).side_tile, pal.vis(lime_tc).side_tile);
     assert_ne!(pal.vis(mel).top_tile, pal.vis(mel).side_tile);
 
@@ -1104,4 +1126,660 @@ fn test_v185_vanilla_models_and_multiface_textures() {
             blk
         );
     }
+}
+
+#[test]
+fn test_v186_client_jar_models_entity_blocks_and_jungle_leaves() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    // 1. Regression test for `jungle_leaves` tinting: 238 grayscale leaf pixels + 18 yellow flower pixels MUST still tint!
+    let mut jl_rgba = vec![0u8; 16 * 16 * 4];
+    for i in 0..256 {
+        let px = if i < 18 {
+            [215u8, 195, 70, 255] // yellow flower accent
+        } else {
+            let g = 110 + (i % 50) as u8;
+            [g, g, g, 255]
+        };
+        jl_rgba[i * 4..i * 4 + 4].copy_from_slice(&px);
+    }
+    assert!(
+        crate::resource_pack::is_nearly_grayscale(&jl_rgba),
+        "jungle_leaves with ~7% yellow flower pixels must be classified as tintable grayscale"
+    );
+    let vivid_green: Vec<u8> = (0..256).flat_map(|_| [32u8, 180, 40, 255]).collect();
+    assert!(
+        !crate::resource_pack::is_nearly_grayscale(&vivid_green),
+        "pre-colored vivid green leaves must NOT be double-tinted"
+    );
+
+    // 2. Clean-room procedural fallback checks: CrossPlant coverage + rescale width + potted_azalea_bush
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let tmp_dir = std::env::temp_dir().join("ouranix_test_v186_jar");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    let tmp_assets = tmp_dir.join("assets");
+    let tmp_jars = tmp_dir.join("client_jars");
+    let tmp_mods = tmp_dir.join("mods");
+    std::fs::create_dir_all(&tmp_assets).unwrap();
+    std::fs::create_dir_all(&tmp_jars).unwrap();
+    std::fs::create_dir_all(&tmp_mods).unwrap();
+    std::fs::copy(
+        assets.join("atlas_meta.json"),
+        tmp_assets.join("atlas_meta.json"),
+    )
+    .unwrap();
+
+    let mut pal_clean = Palette::load_with_auto_mc_jar(&tmp_assets, false);
+    for blk in [
+        "azure_bluet",
+        "red_mushroom",
+        "brown_mushroom",
+        "cobweb",
+        "fire",
+        "melon_stem",
+    ] {
+        let id = pal_clean.get_or_insert(blk);
+        assert_eq!(
+            pal_clean.vis(id).shape,
+            BlockShape::CrossPlant,
+            "{} must be CrossPlant in clean-room fallback",
+            blk
+        );
+        let bm = pal_clean.vis(id).baked_model.as_ref().unwrap();
+        let width = bm.boxes[0].bmax[0] - bm.boxes[0].bmin[0];
+        assert!(
+            width > 1.2,
+            "{} CrossPlant must apply Mojang rescale (~1.27 width), got {}",
+            blk,
+            width
+        );
+    }
+    let paz = pal_clean.get_or_insert("potted_azalea_bush");
+    assert_eq!(
+        pal_clean.vis(paz).baked_model.as_ref().unwrap().boxes.len(),
+        8,
+        "clean-room potted_azalea_bush = 5 pot/dirt + 2 stem + 1 canopy cap"
+    );
+
+    // 3. Synthetic Mojang client.jar test covering runtime JSON compilation + entity textures + explicit vs bare panes!
+    let mk_png = |w: u32, h: u32, rgba: [u8; 4]| -> Vec<u8> {
+        let mut im = image::RgbaImage::new(w, h);
+        for p in im.pixels_mut() {
+            *p = image::Rgba(rgba);
+        }
+        let mut buf = Vec::new();
+        let enc = image::codecs::png::PngEncoder::new(&mut buf);
+        image::ImageEncoder::write_image(enc, im.as_raw(), w, h, image::ColorType::Rgba8.into())
+            .unwrap();
+        buf
+    };
+
+    // Start in clean-room procedural mode BEFORE placing the synthetic client JAR
+    let mut reg = crate::mods::ModRegistry::init_with_auto_mc_jar(
+        tmp_assets.clone(),
+        tmp_mods.clone(),
+        false,
+    );
+    let mut pal = Palette::load_with_auto_mc_jar(&tmp_assets, false);
+    let beacon_id = pal.get_or_insert("beacon");
+    let cake0_id = pal.get_or_insert("cake[bites=0]");
+    let cake4_id = pal.get_or_insert("cake[bites=4]");
+    let rs_off_id =
+        pal.get_or_insert("redstone_wire[north=none,south=none,east=none,west=none,power=0]");
+    let rs_on_id =
+        pal.get_or_insert("redstone_wire[north=none,south=none,east=none,west=none,power=15]");
+    let pane_bare_id = pal.get_or_insert("glass_pane");
+    let pane_n_id = pal.get_or_insert("glass_pane[north=true,east=false,south=false,west=false]");
+    let pane_ne_id = pal.get_or_insert("glass_pane[north=true,east=true,south=false,west=false]");
+    let tnt_id = pal.get_or_insert("tnt");
+    let portal_id = pal.get_or_insert("nether_portal[axis=x]");
+    let bed_h_id = pal.get_or_insert("red_bed[part=head,facing=north]");
+    let chest_id = pal.get_or_insert("chest[facing=south,type=single]");
+    let sign_id = pal.get_or_insert("oak_sign[rotation=4]");
+    let hsign_id = pal.get_or_insert("cherry_wall_hanging_sign[facing=east]");
+
+    // Now place the synthetic Mojang client JAR (padded to >= 64 matched vanilla block PNGs)
+    let jar_path = tmp_jars.join("1.21.11-test.jar");
+    {
+        let f = std::fs::File::create(&jar_path).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let opt = SimpleFileOptions::default();
+        let mut written_entries: HashSet<String> = HashSet::new();
+        let mut add = |name: &str, data: &[u8]| {
+            if written_entries.insert(name.to_string()) {
+                zw.start_file(name, opt).unwrap();
+                zw.write_all(data).unwrap();
+            }
+        };
+
+        // Block textures
+        add(
+            "assets/minecraft/textures/block/stone.png",
+            &mk_png(16, 16, [130, 130, 130, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/glass.png",
+            &mk_png(16, 16, [210, 240, 250, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/glass_pane_top.png",
+            &mk_png(16, 16, [195, 225, 240, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/beacon.png",
+            &mk_png(16, 16, [110, 235, 225, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/obsidian.png",
+            &mk_png(16, 16, [25, 20, 38, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/cake_top.png",
+            &mk_png(16, 16, [245, 242, 235, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/cake_side.png",
+            &mk_png(16, 16, [190, 130, 70, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/cake_inner.png",
+            &mk_png(16, 16, [175, 110, 60, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/cake_bottom.png",
+            &mk_png(16, 16, [150, 95, 50, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/redstone_dust_dot.png",
+            &mk_png(16, 16, [220, 220, 220, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/redstone_dust_line0.png",
+            &mk_png(16, 16, [210, 210, 210, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/redstone_dust_line1.png",
+            &mk_png(16, 16, [200, 200, 200, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/redstone_dust_overlay.png",
+            &mk_png(16, 16, [255, 255, 255, 0]),
+        );
+        add(
+            "assets/minecraft/textures/block/tnt_top.png",
+            &mk_png(16, 16, [180, 50, 45, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/tnt_side.png",
+            &mk_png(16, 16, [215, 40, 35, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/tnt_bottom.png",
+            &mk_png(16, 16, [160, 45, 40, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/nether_portal.png",
+            &mk_png(16, 16, [145, 40, 220, 180]),
+        );
+        add(
+            "assets/minecraft/textures/block/iron_chain.png",
+            &mk_png(16, 16, [85, 95, 110, 255]),
+        );
+        // Pad with >= 100 standard vanilla block PNGs so base_atlas accepts the synthetic client JAR
+        let meta_val: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(assets.join("atlas_meta.json")).unwrap())
+                .unwrap();
+        let pad_png = mk_png(16, 16, [120, 125, 130, 255]);
+        let mut padded = 0usize;
+        if let Some(blocks_obj) = meta_val["blocks"].as_object() {
+            for (k, v) in blocks_obj {
+                if padded >= 120 {
+                    break;
+                }
+                if v["top"] == v["side"]
+                    && v["side"] == v["bottom"]
+                    && !k.ends_with("_stairs")
+                    && !k.ends_with("_slab")
+                    && !k.ends_with("_wall")
+                    && !k.ends_with("_fence")
+                    && !k.ends_with("_gate")
+                    && !k.ends_with("_button")
+                    && !k.ends_with("_pressure_plate")
+                    && !k.ends_with("_carpet")
+                    && !k.ends_with("_pane")
+                {
+                    let entry = format!("assets/minecraft/textures/block/{}.png", k);
+                    add(&entry, &pad_png);
+                    padded += 1;
+                }
+            }
+        }
+        // Entity textures (64x64 chest/bed, 64x32 sign/hanging_sign)
+        add(
+            "assets/minecraft/textures/entity/chest/normal.png",
+            &mk_png(64, 64, [165, 115, 45, 255]),
+        );
+        add(
+            "assets/minecraft/textures/entity/bed/red.png",
+            &mk_png(64, 64, [185, 40, 40, 255]),
+        );
+        add(
+            "assets/minecraft/textures/entity/signs/oak.png",
+            &mk_png(64, 32, [175, 140, 85, 255]),
+        );
+        add(
+            "assets/minecraft/textures/entity/signs/hanging/cherry.png",
+            &mk_png(64, 32, [225, 165, 175, 255]),
+        );
+
+        // Blockstates + Models: beacon, cake, redstone_wire, glass_pane, tnt, nether_portal
+        add(
+            "assets/minecraft/blockstates/beacon.json",
+            br##"{"variants":{"":{"model":"minecraft:block/beacon"}}}"##,
+        );
+        add(
+            "assets/minecraft/models/block/beacon.json",
+            br##"{"textures":{"glass":"minecraft:block/glass","obsidian":"minecraft:block/obsidian","beacon":"minecraft:block/beacon"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#glass"},"down":{"texture":"#glass"},"north":{"texture":"#glass"},"south":{"texture":"#glass"},"east":{"texture":"#glass"},"west":{"texture":"#glass"}}},{"from":[2,0.1,2],"to":[14,3,14],"faces":{"up":{"texture":"#obsidian"},"down":{"texture":"#obsidian"},"north":{"texture":"#obsidian"},"south":{"texture":"#obsidian"},"east":{"texture":"#obsidian"},"west":{"texture":"#obsidian"}}},{"from":[3,3,3],"to":[13,14,13],"faces":{"up":{"texture":"#beacon"},"down":{"texture":"#beacon"},"north":{"texture":"#beacon"},"south":{"texture":"#beacon"},"east":{"texture":"#beacon"},"west":{"texture":"#beacon"}}}]}"##,
+        );
+        add(
+            "assets/minecraft/blockstates/cake.json",
+            br##"{"variants":{"bites=0":{"model":"minecraft:block/cake"},"bites=4":{"model":"minecraft:block/cake_slice4"}}}"##,
+        );
+        add(
+            "assets/minecraft/models/block/cake.json",
+            br##"{"textures":{"top":"minecraft:block/cake_top","side":"minecraft:block/cake_side","bottom":"minecraft:block/cake_bottom"},"elements":[{"from":[1,0,1],"to":[15,8,15],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"east":{"texture":"#side"},"west":{"texture":"#side"}}}]}"##,
+        );
+        add(
+            "assets/minecraft/models/block/cake_slice4.json",
+            br##"{"textures":{"top":"minecraft:block/cake_top","side":"minecraft:block/cake_side","inside":"minecraft:block/cake_inner","bottom":"minecraft:block/cake_bottom"},"elements":[{"from":[9,0,1],"to":[15,8,15],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"east":{"texture":"#side"},"west":{"texture":"#inside"}}}]}"##,
+        );
+        add(
+            "assets/minecraft/blockstates/redstone_wire.json",
+            br##"{"multipart":[{"apply":{"model":"minecraft:block/redstone_dust_dot"},"when":{"OR":[{"north":"none","south":"none","east":"none","west":"none"}]}},{"apply":{"model":"minecraft:block/redstone_dust_side0"},"when":{"north":"side|up"}}]}"##,
+        );
+        add(
+            "assets/minecraft/models/block/redstone_dust_dot.json",
+            br##"{"textures":{"line":"minecraft:block/redstone_dust_dot","overlay":"minecraft:block/redstone_dust_overlay"},"elements":[{"from":[0,0.25,0],"to":[16,0.25,16],"faces":{"up":{"texture":"#line","tintindex":0}}},{"from":[0,0.25,0],"to":[16,0.25,16],"faces":{"up":{"texture":"#overlay"}}}]}"##,
+        );
+        add(
+            "assets/minecraft/models/block/redstone_dust_side0.json",
+            br##"{"textures":{"line":"minecraft:block/redstone_dust_line0"},"elements":[{"from":[0,0.25,0],"to":[16,0.25,16],"faces":{"up":{"texture":"#line","tintindex":0}}}]}"##,
+        );
+        add(
+            "assets/minecraft/blockstates/glass_pane.json",
+            br##"{"multipart":[{"apply":{"model":"minecraft:block/glass_pane_post"}},{"apply":{"model":"minecraft:block/glass_pane_side"},"when":{"north":"true"}},{"apply":{"model":"minecraft:block/glass_pane_side","y":90},"when":{"east":"true"}}]}"##,
+        );
+        add(
+            "assets/minecraft/models/block/glass_pane_post.json",
+            br##"{"textures":{"edge":"minecraft:block/glass_pane_top","pane":"minecraft:block/glass"},"elements":[{"from":[7,0,7],"to":[9,16,9],"faces":{"up":{"texture":"#edge"},"down":{"texture":"#edge"},"north":{"texture":"#pane"},"south":{"texture":"#pane"},"east":{"texture":"#pane"},"west":{"texture":"#pane"}}}]}"##,
+        );
+        add(
+            "assets/minecraft/models/block/glass_pane_side.json",
+            br##"{"textures":{"edge":"minecraft:block/glass_pane_top","pane":"minecraft:block/glass"},"elements":[{"from":[7,0,0],"to":[9,16,7],"faces":{"up":{"texture":"#edge"},"down":{"texture":"#edge"},"east":{"texture":"#pane"},"west":{"texture":"#pane"},"north":{"texture":"#edge"}}}]}"##,
+        );
+        add(
+            "assets/minecraft/blockstates/tnt.json",
+            br##"{"variants":{"":{"model":"minecraft:block/tnt"}}}"##,
+        );
+        add(
+            "assets/minecraft/models/block/tnt.json",
+            br##"{"textures":{"top":"minecraft:block/tnt_top","side":"minecraft:block/tnt_side","bottom":"minecraft:block/tnt_bottom"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#top"},"down":{"texture":"#bottom"},"north":{"texture":"#side"},"south":{"texture":"#side"},"east":{"texture":"#side"},"west":{"texture":"#side"}}}]}"##,
+        );
+        add(
+            "assets/minecraft/blockstates/nether_portal.json",
+            br##"{"variants":{"axis=x":{"model":"minecraft:block/nether_portal_ns"},"axis=z":{"model":"minecraft:block/nether_portal_ew"}}}"##,
+        );
+        add(
+            "assets/minecraft/models/block/nether_portal_ns.json",
+            br##"{"textures":{"portal":"minecraft:block/nether_portal"},"elements":[{"from":[0,0,6],"to":[16,16,10],"faces":{"north":{"texture":"#portal"},"south":{"texture":"#portal"}}}]}"##,
+        );
+        add(
+            "assets/minecraft/models/block/nether_portal_ew.json",
+            br##"{"textures":{"portal":"minecraft:block/nether_portal"},"elements":[{"from":[6,0,0],"to":[10,16,16],"faces":{"east":{"texture":"#portal"},"west":{"texture":"#portal"}}}]}"##,
+        );
+        zw.finish().unwrap();
+    }
+
+    // Extract strictly from our synthetic tmp_dir/client_jars (allow_auto_mc_jar=false!) and hot-upgrade!
+    let loaded = crate::base_atlas::load_or_synthesize_base_atlas_ex(&tmp_assets, false);
+    assert!(
+        loaded.vanilla_models.is_some(),
+        "synthetic client.jar with blockstates must produce VanillaJarModels"
+    );
+    let _ = reg.apply_loaded_base_atlas(loaded);
+    assert!(
+        pal.sync_from_mods(&reg),
+        "sync_from_mods must report refreshed=true"
+    );
+
+    // Verify every single upgraded block!
+    assert_eq!(
+        pal.vis(beacon_id).baked_model.as_ref().unwrap().boxes.len(),
+        3,
+        "beacon must have 3 Mojang boxes (glass shell + obsidian base + beacon core)"
+    );
+    let c0_w = pal.vis(cake0_id).baked_model.as_ref().unwrap().boxes[0].bmax[0]
+        - pal.vis(cake0_id).baked_model.as_ref().unwrap().boxes[0].bmin[0];
+    let c4_w = pal.vis(cake4_id).baked_model.as_ref().unwrap().boxes[0].bmax[0]
+        - pal.vis(cake4_id).baked_model.as_ref().unwrap().boxes[0].bmin[0];
+    assert!(
+        c0_w > c4_w + 0.4,
+        "cake[bites=4] must be narrower than cake[bites=0]"
+    );
+
+    // Redstone dust: overlay skipped (1 box, not 2!) & power=0 uses distinct dark maroon tile from power=15!
+    let bm_rsoff = pal.vis(rs_off_id).baked_model.as_ref().unwrap();
+    let bm_rson = pal.vis(rs_on_id).baked_model.as_ref().unwrap();
+    assert_eq!(
+        bm_rsoff.boxes.len(),
+        1,
+        "coplanar redstone_dust_overlay must be skipped"
+    );
+    assert_ne!(
+        bm_rsoff.boxes[0].faces[crate::mod_models::FACE_UP].tile,
+        bm_rson.boxes[0].faces[crate::mod_models::FACE_UP].tile,
+        "power=0 vs power=15 redstone_wire must use distinct unpowered vs powered tiles"
+    );
+
+    // Glass pane: bare keeps live auto-connection (None), explicit states bake exact multipart arm counts!
+    assert!(
+        pal.vis(pane_bare_id).baked_model.is_none(),
+        "bare glass_pane must stay dynamic for live neighbor connection"
+    );
+    assert_eq!(
+        pal.vis(pane_n_id).baked_model.as_ref().unwrap().boxes.len(),
+        2,
+        "glass_pane[north=true] = post + 1 arm"
+    );
+    assert_eq!(
+        pal.vis(pane_ne_id)
+            .baked_model
+            .as_ref()
+            .unwrap()
+            .boxes
+            .len(),
+        3,
+        "glass_pane[north=true,east=true] = post + 2 arms"
+    );
+
+    // TNT uses Pass 1 uniform full cube fast path with exact TNT tiles (not stone_bricks!)
+    let sb_id = pal.get_or_insert("stone_bricks");
+    assert!(pal.vis(tnt_id).baked_model.is_none() && pal.vis(tnt_id).is_full_cube);
+    assert_ne!(pal.vis(tnt_id).side_tile, pal.vis(sb_id).side_tile);
+    assert_ne!(pal.vis(tnt_id).top_tile, pal.vis(tnt_id).side_tile);
+
+    // Nether portal is translucent + emissive thin sheet
+    assert!(pal.vis(portal_id).transparent && pal.vis(portal_id).emissive);
+    assert_eq!(
+        pal.vis(portal_id).baked_model.as_ref().unwrap().boxes.len(),
+        1
+    );
+
+    // Entity models: bed (3 boxes: mattress w/ oak underside + 2 legs), chest (2 boxes: body + latch),
+    // standing sign (2 boxes: board + post), wall hanging sign (6 boxes: board + crossbar + 4 chain planes)
+    let vm = reg.vanilla_models.as_ref().unwrap();
+    assert!(vm.entity_tiles.contains_key("bed_red_head_top"));
+    assert!(vm.entity_tiles.contains_key("chest_normal_front"));
+    assert!(vm.entity_tiles.contains_key("sign_oak"));
+    assert!(vm.entity_tiles.contains_key("hsign_cherry"));
+    assert_eq!(
+        pal.vis(bed_h_id).baked_model.as_ref().unwrap().boxes.len(),
+        3
+    );
+    assert_eq!(
+        pal.vis(chest_id).baked_model.as_ref().unwrap().boxes.len(),
+        2
+    );
+    assert_eq!(
+        pal.vis(sign_id).baked_model.as_ref().unwrap().boxes.len(),
+        2
+    );
+    assert_eq!(
+        pal.vis(hsign_id).baked_model.as_ref().unwrap().boxes.len(),
+        6
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+#[ignore = "Requires a local Minecraft Java client.jar (set OURANIX_TEST_MC_JAR)"]
+fn test_real_mojang_jar_debug_world_blocks() {
+    let jar_src = std::env::var("OURANIX_TEST_MC_JAR").expect("set OURANIX_TEST_MC_JAR");
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let tmp = std::env::temp_dir().join("ouranix_real_jar_verify_v186");
+    let _ = std::fs::remove_dir_all(&tmp);
+    let tmp_assets = tmp.join("assets");
+    let tmp_jars = tmp.join("client_jars");
+    std::fs::create_dir_all(&tmp_assets).unwrap();
+    std::fs::create_dir_all(&tmp_jars).unwrap();
+    std::fs::copy(
+        assets.join("atlas_meta.json"),
+        tmp_assets.join("atlas_meta.json"),
+    )
+    .unwrap();
+    std::fs::copy(&jar_src, tmp_jars.join("1.21.11.jar")).unwrap();
+
+    let loaded = crate::base_atlas::load_or_synthesize_base_atlas_ex(&tmp_assets, false);
+    assert!(!loaded.is_procedural_fallback, "must load real client.jar");
+    let vm = loaded
+        .vanilla_models
+        .as_ref()
+        .expect("real client.jar must compile VanillaJarModels");
+    eprintln!(
+        "[Real JAR Verify] compiled blocks={}, entity_tiles={}, total_tiles={}, grid_cols={}, atlas_px={}",
+        vm.blocks.len(),
+        vm.entity_tiles.len(),
+        vm.total_tiles,
+        loaded.grid_cols,
+        loaded.atlas_px
+    );
+    assert!(
+        vm.blocks.len() > 900,
+        "expected >900 compiled vanilla blocks"
+    );
+    assert!(vm.entity_tiles.len() > 80, "expected >80 entity tiles");
+
+    let mut pal = Palette::from_loaded_atlas(loaded);
+    let sb = pal.get_or_insert("stone_bricks");
+    let sb_tile = pal.vis(sb).side_tile;
+    let ww = pal.get_or_insert("white_wool");
+    let ww_tile = pal.vis(ww).side_tile;
+
+    // Verify every single block reported in Debug World screenshots!
+    let cases: &[(&str, bool)] = &[
+        ("potted_azalea_bush", true),
+        ("potted_flowering_azalea_bush", true),
+        ("azure_bluet", true),
+        ("red_mushroom", true),
+        ("brown_mushroom", true),
+        ("cobweb", true),
+        ("red_bed[part=head,facing=north]", true),
+        ("cyan_bed[part=foot,facing=east]", true),
+        ("piston[extended=false,facing=up]", true),
+        ("piston[extended=true,facing=south]", true),
+        ("sticky_piston[extended=false,facing=east]", true),
+        ("piston_head[facing=north,type=sticky]", true),
+        (
+            "chiseled_bookshelf[facing=north,slot_0_occupied=true,slot_3_occupied=true]",
+            true,
+        ),
+        (
+            "fire[east=false,north=false,south=false,up=false,west=false]",
+            true,
+        ),
+        ("chest[facing=south,type=single]", true),
+        ("chest[facing=south,type=left]", true),
+        ("ender_chest[facing=north]", true),
+        (
+            "redstone_wire[north=side,south=up,east=none,west=none,power=0]",
+            true,
+        ),
+        (
+            "redstone_wire[north=side,south=up,east=none,west=none,power=15]",
+            true,
+        ),
+        ("tnt", false),
+        ("rail[shape=north_south]", true),
+        ("rail[shape=ascending_east]", true),
+        ("powered_rail[powered=true,shape=east_west]", true),
+        ("detector_rail[powered=false,shape=north_south]", true),
+        ("activator_rail[powered=true,shape=ascending_north]", true),
+        (
+            "repeater[delay=3,facing=east,locked=false,powered=true]",
+            true,
+        ),
+        ("comparator[facing=west,mode=subtract,powered=true]", true),
+        ("redstone_torch[lit=true]", true),
+        ("redstone_wall_torch[facing=east,lit=false]", true),
+        ("oak_sign[rotation=3]", true),
+        ("spruce_wall_sign[facing=north]", true),
+        ("cherry_hanging_sign[attached=true,rotation=4]", true),
+        ("oak_wall_hanging_sign[facing=south]", true),
+        ("cake[bites=0]", true),
+        ("cake[bites=5]", true),
+        (
+            "red_mushroom_block[up=true,down=false,north=true,south=false,east=true,west=false]",
+            true,
+        ),
+        (
+            "brown_mushroom_block[up=true,down=true,north=true,south=true,east=true,west=true]",
+            true,
+        ),
+        ("melon_stem[age=4]", true),
+        ("attached_melon_stem[facing=east]", true),
+        ("nether_portal[axis=x]", true),
+        ("nether_portal[axis=z]", true),
+        ("beacon", true),
+        (
+            "glass_pane[north=true,east=false,south=false,west=false]",
+            true,
+        ),
+        (
+            "glass_pane[north=true,east=true,south=true,west=true]",
+            true,
+        ),
+        (
+            "purple_stained_glass_pane[north=false,east=true,south=false,west=true]",
+            true,
+        ),
+        (
+            "cobblestone_wall[east=low,north=tall,south=none,up=true,west=none]",
+            true,
+        ),
+        ("command_block[conditional=false,facing=up]", true),
+    ];
+    for &(spec, expect_baked) in cases {
+        let id = pal.get_or_insert(spec);
+        let vis = pal.vis(id);
+        if expect_baked {
+            let bm = vis
+                .baked_model
+                .as_ref()
+                .unwrap_or_else(|| panic!("{} must have baked_model", spec));
+            assert!(!bm.boxes.is_empty(), "{} must have >= 1 baked box", spec);
+            for b in &bm.boxes {
+                for f in &b.faces {
+                    if f.present {
+                        assert!(
+                            (f.tile as usize) < (pal.grid_cols * pal.grid_cols) as usize,
+                            "{} face tile {} out of atlas grid bounds",
+                            spec,
+                            f.tile
+                        );
+                    }
+                }
+            }
+        } else {
+            assert_ne!(
+                vis.side_tile, sb_tile,
+                "{} must not fall back to stone_bricks",
+                spec
+            );
+        }
+        if spec.starts_with("cake") {
+            assert_ne!(vis.top_tile, ww_tile, "cake must NOT use white_wool tile!");
+        }
+    }
+
+    // Verify glass_pane distinct states actually produce distinct 3D arm extents (Mojang multipart emits 1 post + 4 side/noside = 5 boxes each)!
+    let gp1 = pal.get_or_insert("glass_pane[north=true,east=false,south=false,west=false]");
+    let gp4 = pal.get_or_insert("glass_pane[north=true,east=true,south=true,west=true]");
+    let x_span = |bm: &crate::mod_models::BakedBlockModel| -> f32 {
+        let mut x0 = f32::INFINITY;
+        let mut x1 = f32::NEG_INFINITY;
+        for b in &bm.boxes {
+            for &cx in &[b.bmin[0], b.bmax[0]] {
+                for &cy in &[b.bmin[1], b.bmax[1]] {
+                    for &cz in &[b.bmin[2], b.bmax[2]] {
+                        let p = if b.has_rot {
+                            let rp = crate::mod_models::mat3_vec(b.rot, [cx, cy, cz]);
+                            rp[0] + b.trans[0]
+                        } else {
+                            cx
+                        };
+                        x0 = x0.min(p);
+                        x1 = x1.max(p);
+                    }
+                }
+            }
+        }
+        x1 - x0
+    };
+    let span1 = x_span(pal.vis(gp1).baked_model.as_ref().unwrap());
+    let span4 = x_span(pal.vis(gp4).baked_model.as_ref().unwrap());
+    assert!(
+        span1 < 0.25 && span4 > 0.95,
+        "glass_pane 1-arm N (x_span={}) vs 4-arm NSEW (x_span={}) must have distinct geometry!",
+        span1,
+        span4
+    );
+
+    // Verify jungle_leaves was actually tinted green (G > R and G > B) in atlas_rgba!
+    let jl = pal.get_or_insert("jungle_leaves");
+    let jt = pal.vis(jl).side_tile as usize;
+    let cols = pal.grid_cols as usize;
+    let tpx = pal.tile_px as usize;
+    let apx = pal.atlas_px as usize;
+    let (tx, ty) = ((jt % cols) * tpx, (jt / cols) * tpx);
+    let (mut sr, mut sg, mut sb_c, mut cnt) = (0u64, 0u64, 0u64, 0u64);
+    for py in ty..ty + tpx {
+        for px in tx..tx + tpx {
+            let off = (py * apx + px) * 4;
+            if pal.atlas_rgba[off + 3] > 200 {
+                sr += pal.atlas_rgba[off] as u64;
+                sg += pal.atlas_rgba[off + 1] as u64;
+                sb_c += pal.atlas_rgba[off + 2] as u64;
+                cnt += 1;
+            }
+        }
+    }
+    assert!(
+        cnt > 0 && sg > sr && sg > sb_c,
+        "jungle_leaves must be tinted green! avg=({},{},{})",
+        sr / cnt.max(1),
+        sg / cnt.max(1),
+        sb_c / cnt.max(1)
+    );
+
+    // Also mesh all these blocks into a chunk via cached load (`World::new_with_auto_mc_jar`) to verify cache hit + 0 mesher panics!
+    let mut world = crate::world::World::new_with_auto_mc_jar(&tmp_assets, false);
+    assert!(
+        world.palette.vanilla_models.is_some(),
+        "second load must hit .vanilla_models_v1.json disk cache"
+    );
+    for (i, &(spec, _)) in cases.iter().enumerate() {
+        let id = world.palette.get_or_insert(spec);
+        let x = ((i % 8) * 2) as i32;
+        let z = ((i / 8) * 2) as i32;
+        world.set_id(x, 64, z, id);
+    }
+    let mesh = crate::mesher::mesh_chunk_binary(&world, 0, 0);
+    assert!(
+        mesh.len() > 28,
+        "meshed Debug World chunk must have geometry"
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp);
 }

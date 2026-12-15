@@ -13,6 +13,7 @@
 assets/atlas.png
 assets/.atlas_jar_stamp
 assets/.atlas_diag.json
+assets/.vanilla_models_*.json
 /client_jars/
 
 # User runtime data & workspaces

@@ -60,6 +60,7 @@ pub mod studio_render;
 pub mod subvoxel;
 pub mod tcp_weak;
 pub mod text_vision;
+pub mod vanilla_jar_models;
 pub mod variants;
 pub mod vector_search;
 pub mod vision;

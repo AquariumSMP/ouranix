@@ -377,9 +377,25 @@ function testModSpriteNoAtlasBorderBleed() {
   console.log('[PASS] .mod-sprite CSS prevents 1px neighbor-tile atlas bleed');
 }
 
+function testWaterloggedOffsetAndSpeedSlider() {
+  const studioJs = fs.readFileSync(path.join(JS_DIR, 'studio.js'), 'utf8');
+  const html = fs.readFileSync(path.join(WEB_DIR, 'index.html'), 'utf8');
+  assert.ok(
+    studioJs.includes('polygonOffset: transparent') &&
+      studioJs.includes('polygonOffsetFactor: transparent ? 1.5 : 0'),
+    'makeChunkMaterial must enable polygonOffset on translucent chunks to prevent waterlogged Z-fighting'
+  );
+  assert.ok(
+    html.includes('id="camSpeedSlider"') && studioJs.includes('camSpeedMult'),
+    'Studio HUD must include camera movement speed slider wired to camSpeedMult'
+  );
+  console.log('[PASS] Translucent polygonOffset + Studio camera speed slider verified');
+}
+
 testAllJsSyntax();
 testHtmlAssetLinks();
 testCrossModuleGlobalGuards();
 testMinimapTracksCameraPosition();
 testModSpriteNoAtlasBorderBleed();
+testWaterloggedOffsetAndSpeedSlider();
 testUiBindingsAndI18nRuntimeSmoke();

@@ -605,23 +605,50 @@ pub(super) fn build_vanilla_baked_model(
                 trans: [0.0, 0.0, 0.0],
                 faces: dirt_faces,
             });
-            // Optional crossed potted plant sitting inside the soil (`potted_*`)
+            // Optional potted plant sitting inside the soil (`potted_*`)
             if potted && let Some((ptile, ptint)) = potted_plant_tile {
-                let mut pf = mk_face_tile(ptile, [0.0, 0.0, 16.0, 16.0]);
-                pf.tint = ptint;
-                let mut pfaces = [BakedFace::default(); 6];
-                pfaces[FACE_SOUTH] = pf;
-                pfaces[FACE_NORTH] = pf;
-                let sprig = BakedBox {
-                    bmin: [2.6 * S, 4.0 * S, 7.96 * S],
-                    bmax: [13.4 * S, 16.0 * S, 8.04 * S],
-                    has_rot: false,
-                    rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-                    trans: [0.0, 0.0, 0.0],
-                    faces: pfaces,
-                };
-                boxes.push(apply_center_rot(sprig.clone(), rot_y(45.0)));
-                boxes.push(apply_center_rot(sprig, rot_y(-45.0)));
+                if matches!(base, "potted_azalea_bush" | "potted_flowering_azalea_bush") {
+                    // Authentic Mojang `template_potted_azalea_bush`: crossed stem + 8x6x8 top foliage canopy!
+                    let mut pf = mk_face_tile(ptile, [0.0, 0.0, 16.0, 16.0]);
+                    pf.tint = ptint;
+                    let mut pfaces = [BakedFace::default(); 6];
+                    pfaces[FACE_SOUTH] = pf;
+                    pfaces[FACE_NORTH] = pf;
+                    let stem = BakedBox {
+                        bmin: [4.0 * S, 4.0 * S, 7.96 * S],
+                        bmax: [12.0 * S, 10.0 * S, 8.04 * S],
+                        has_rot: false,
+                        rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                        trans: [0.0, 0.0, 0.0],
+                        faces: pfaces,
+                    };
+                    boxes.push(apply_center_rot(stem.clone(), rot_y(45.0)));
+                    boxes.push(apply_center_rot(stem, rot_y(-45.0)));
+                    boxes.push(mk_box_tile(
+                        ptile,
+                        [4.0, 10.0, 4.0],
+                        [12.0, 16.0, 12.0],
+                        [0.0, 0.0, 16.0, 12.0],
+                        [0.0, 0.0, 16.0, 16.0],
+                        [0.0, 0.0, 16.0, 16.0],
+                    ));
+                } else {
+                    let mut pf = mk_face_tile(ptile, [0.0, 0.0, 16.0, 16.0]);
+                    pf.tint = ptint;
+                    let mut pfaces = [BakedFace::default(); 6];
+                    pfaces[FACE_SOUTH] = pf;
+                    pfaces[FACE_NORTH] = pf;
+                    let sprig = BakedBox {
+                        bmin: [2.6 * S, 4.0 * S, 7.96 * S],
+                        bmax: [13.4 * S, 16.0 * S, 8.04 * S],
+                        has_rot: false,
+                        rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                        trans: [0.0, 0.0, 0.0],
+                        faces: pfaces,
+                    };
+                    boxes.push(apply_center_rot(sprig.clone(), rot_y(45.0)));
+                    boxes.push(apply_center_rot(sprig, rot_y(-45.0)));
+                }
             }
             Some(Arc::new(BakedBlockModel {
                 boxes,
@@ -1337,8 +1364,9 @@ pub(super) fn build_vanilla_baked_model(
             faces[FACE_SOUTH] = f;
             faces[FACE_NORTH] = f;
             let plane = BakedBox {
-                bmin: [0.8 * S, 0.0, 7.96 * S],
-                bmax: [15.2 * S, 16.0 * S, 8.04 * S],
+                // Exact Mojang `models/block/cross.json` with `"rescale": true` (`[0.8..15.2]` scaled by 1/cos(45°) around 8.0 -> `[-2.18..18.18]`)!
+                bmin: [-2.18 * S, 0.0, 7.96 * S],
+                bmax: [18.18 * S, 16.0 * S, 8.04 * S],
                 has_rot: false,
                 rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                 trans: [0.0, 0.0, 0.0],

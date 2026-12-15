@@ -320,6 +320,11 @@
     <symbol id="ico-chevron-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
       <path d="M6.5 14.5L12 9l5.5 5.5"/>
     </symbol>
+    <symbol id="ico-speed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4.5 16.5a8.5 8.5 0 1 1 15 0"/>
+      <path d="M12 13.5l4.2-4.2"/>
+      <circle cx="12" cy="14" r="1.4" fill="currentColor"/>
+    </symbol>
   </defs>
 </svg>
 <canvas id="canvas3d"></canvas>
@@ -354,6 +359,10 @@
       <span class="time-label" id="timeLabel">11:30</span>
       <button class="shadow-mini active" id="btnShadow" aria-label="实时阴影" aria-pressed="true" title="实时太阳软阴影开关" data-click="toggleShadows"><svg class="ui-ico" aria-hidden="true"><use href="#ico-shadow"/></svg></button>
       <button class="vanilla-mini" id="btnVanilla" aria-label="原版着色器" aria-pressed="false" title="一键切换 Minecraft 原版着色器（无光影 / 经典六向明暗 + 原版蓝天）" data-click="toggleVanillaMode"><svg class="ui-ico" aria-hidden="true"><use href="#ico-vanilla"/></svg> 原版</button>
+      <span class="pill-sep" aria-hidden="true"></span>
+      <span class="speed-icon" title="摄像机移动速度（快捷键 [ / ]，按住 Shift 加速）"><svg class="ui-ico" aria-hidden="true"><use href="#ico-speed"/></svg></span>
+      <input class="speed-slider" id="camSpeedSlider" aria-label="摄像机移速" title="拖动调节 WASD/QE 摄像机移动速度（快捷键 [ / ]）" type="range" min="0.15" max="4" step="0.05" value="1" />
+      <span class="speed-label" id="camSpeedLabel">1.0x</span>
     </div>
   </div>
 

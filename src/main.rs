@@ -605,6 +605,7 @@ async fn main() {
                         }
                     };
                     if !is_fb {
+                        let _ = state_bg_atlas.workflows.sync_all_worlds_with_mods();
                         eprintln!(
                             "[Ouranix] 后台原版贴图提取完成 -> {} (atlas v{}, {} cols)",
                             src, ver, cols

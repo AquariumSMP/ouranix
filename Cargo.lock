@@ -1387,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "ouranix"
-version = "1.8.5"
+version = "1.8.6"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1421,7 +1421,7 @@ dependencies = [
 
 [[package]]
 name = "ouranix-core"
-version = "1.8.5"
+version = "1.8.6"
 dependencies = [
  "loom",
  "parking_lot",
@@ -1431,7 +1431,7 @@ dependencies = [
 
 [[package]]
 name = "ouranix-io"
-version = "1.8.5"
+version = "1.8.6"
 dependencies = [
  "flate2",
  "image",
@@ -1440,7 +1440,7 @@ dependencies = [
 
 [[package]]
 name = "ouranix-mcp"
-version = "1.8.5"
+version = "1.8.6"
 dependencies = [
  "serde",
  "serde_json",

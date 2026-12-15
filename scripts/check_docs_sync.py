@@ -360,7 +360,7 @@ def check_zero_mojang_assets(errors: list[str]) -> None:
     """Enforce zero Mojang copyrighted textures (`assets/atlas.png`) tracked in Git or bundled in packagers."""
     try:
         res = subprocess.run(
-            ["git", "-C", str(ROOT), "ls-files", "assets/atlas.png", "assets/.atlas_jar_stamp", "assets/.atlas_diag.json", "client_jars"],
+            ["git", "-C", str(ROOT), "ls-files", "assets/atlas.png", "assets/.atlas_jar_stamp", "assets/.atlas_diag.json", "assets/.vanilla_models_*.json", "client_jars"],
             capture_output=True,
             text=True,
             check=False,

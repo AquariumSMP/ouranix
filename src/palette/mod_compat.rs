@@ -97,6 +97,12 @@ impl Palette {
         self.tile_px = reg.tile_px;
         self.atlas_px = reg.atlas_px;
         self.atlas_rgba = Arc::clone(&reg.atlas_rgba);
+        let vanilla_models_changed = match (&self.vanilla_models, &reg.vanilla_models) {
+            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+            (None, None) => false,
+            _ => true,
+        };
+        self.vanilla_models = reg.vanilla_models.clone();
         let rp_rgb = reg
             .active_resource_pack
             .as_ref()
@@ -187,10 +193,27 @@ impl Palette {
             }
             false
         };
-        for vis in &mut self.id_to_vis {
-            let block_key = vis.full_spec.split('[').next().unwrap_or(&vis.full_spec);
+        for idx in 0..self.id_to_vis.len() {
+            let full_spec_cur = self.id_to_vis[idx].full_spec.clone();
+            let block_key = full_spec_cur.split('[').next().unwrap_or(&full_spec_cur);
             if block_key.starts_with("minecraft:") {
                 let short = block_key.strip_prefix("minecraft:").unwrap_or(block_key);
+                if short == "air" {
+                    continue;
+                }
+                if vanilla_models_changed {
+                    let base_cur = self.id_to_vis[idx].base_name.clone();
+                    let wl_cur = self.id_to_vis[idx].is_waterlogged;
+                    let mut next_vis =
+                        self.resolve_vanilla_visual(&base_cur, &full_spec_cur, wl_cur);
+                    if let Some(ov_rgb) = rp_rgb.and_then(|m| m.get(short)) {
+                        next_vis.rgb = *ov_rgb;
+                    }
+                    self.id_to_vis[idx] = next_vis;
+                    refreshed_any = true;
+                    continue;
+                }
+                let vis = &mut self.id_to_vis[idx];
                 if matches!(short, "player_head" | "player_wall_head")
                     && let Some(hid) = extract_prop(&vis.full_spec, "ouranix_head")
                     && let Some(ch) = self.custom_heads.get(hid)
@@ -229,7 +252,7 @@ impl Palette {
                 } else if let Some(mb) = self.meta_blocks.get(short) {
                     vis.rgb = mb.rgb;
                 }
-                if short != "air" && vis.baked_model.is_none() {
+                if vis.baked_model.is_none() {
                     let has_cutout = Self::is_non_occluding_vanilla_cube(&vis.base_name)
                         || tile_has_cutout(vis.top_tile)
                         || (vis.side_tile != vis.top_tile && tile_has_cutout(vis.side_tile))
@@ -244,6 +267,7 @@ impl Palette {
                     }
                 }
             } else {
+                let vis = &mut self.id_to_vis[idx];
                 if let Some(mb) = self.mod_blocks.get(block_key) {
                     let shape =
                         Self::classify_mod_shape(&mb.shape_hint, &vis.base_name, &vis.full_spec);

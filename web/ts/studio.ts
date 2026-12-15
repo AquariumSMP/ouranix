@@ -697,6 +697,9 @@ function makeChunkMaterial(transparent: boolean, lodLevel: number) {
     `,
     transparent,
     depthWrite: !transparent,
+    polygonOffset: transparent,
+    polygonOffsetFactor: transparent ? 1.5 : 0,
+    polygonOffsetUnits: transparent ? 3.0 : 0,
     side: transparent ? THREE.DoubleSide : THREE.FrontSide,
   });
 }
@@ -4444,7 +4447,7 @@ function connectWs(worldId: string | null = null) {
         const loadBanner = optionalElement('atlasLoadingBanner', 'div');
         if (loadBanner) loadBanner.hidden = true;
         if (msg.atlas_version && msg.atlas_grid_cols) {
-          reloadAtlasTexture(msg.atlas_version, msg.atlas_grid_cols);
+          reloadAtlasTexture(msg.atlas_version, msg.atlas_grid_cols, true);
         }
         checkClientJarFallback(true);
         if (!msg.is_fallback) {
@@ -5011,11 +5014,65 @@ async function runArchBuild(mode: string) {
   }
 }
 
+const CAM_SPEED_PRESETS = [0.15, 0.25, 0.4, 0.6, 0.8, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0, 4.0];
+let camSpeedMult = 1.0;
+try {
+  const savedSpd = Number(localStorage.getItem('ouranix_cam_speed'));
+  if (Number.isFinite(savedSpd) && savedSpd >= 0.15 && savedSpd <= 4.0) {
+    camSpeedMult = savedSpd;
+  }
+} catch (_) {}
+
+function applyCamSpeedMult(val: number, announce = false) {
+  camSpeedMult = Math.max(0.15, Math.min(4.0, Math.round(val * 20) / 20));
+  const sl = optionalElement('camSpeedSlider', 'input');
+  const lbl = optionalElement('camSpeedLabel', 'span');
+  if (sl) sl.value = String(camSpeedMult);
+  if (lbl) lbl.innerText = `${camSpeedMult.toFixed(camSpeedMult < 1 && Math.round(camSpeedMult * 100) % 10 !== 0 ? 2 : 1)}x`;
+  try {
+    localStorage.setItem('ouranix_cam_speed', String(camSpeedMult));
+  } catch (_) {}
+  if (announce) {
+    showToast(`移速: ${camSpeedMult.toFixed(2).replace(/0$/, '')}x`, 1200);
+  }
+}
+
+function stepCamSpeed(dir: -1 | 1) {
+  let idx = CAM_SPEED_PRESETS.findIndex((p) => p >= camSpeedMult - 1e-4);
+  if (idx < 0) idx = CAM_SPEED_PRESETS.length - 1;
+  const nextIdx = Math.max(0, Math.min(CAM_SPEED_PRESETS.length - 1, idx + dir));
+  if (dir > 0 && Math.abs(CAM_SPEED_PRESETS[idx] - camSpeedMult) > 0.02) {
+    applyCamSpeedMult(CAM_SPEED_PRESETS[idx], true);
+  } else {
+    applyCamSpeedMult(CAM_SPEED_PRESETS[nextIdx], true);
+  }
+}
+
+const camSpeedSliderEl = optionalElement('camSpeedSlider', 'input');
+if (camSpeedSliderEl) {
+  applyCamSpeedMult(camSpeedMult, false);
+  camSpeedSliderEl.addEventListener('input', () => {
+    applyCamSpeedMult(Number(camSpeedSliderEl.value), false);
+  });
+}
+
 const keys = new Set<string>();
 window.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
   if (e.code === 'Space' && e.target instanceof Element && e.target.closest('button, a, summary')) return;
   if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.tagName === 'SELECT')) return;
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.code === 'BracketLeft') {
+      e.preventDefault();
+      stepCamSpeed(-1);
+      return;
+    }
+    if (e.code === 'BracketRight') {
+      e.preventDefault();
+      stepCamSpeed(1);
+      return;
+    }
+  }
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
     e.preventDefault();
     triggerHistory(e.shiftKey ? 'redo' : 'undo');
@@ -5074,7 +5131,7 @@ function animate() {
   tickAtlasAnimations(dt);
   camTickAccum += dt;
 
-  const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight')) ? 180 : 52;
+  const speed = ((keys.has('ShiftLeft') || keys.has('ShiftRight')) ? 180 : 52) * camSpeedMult;
   let moved = false;
   camera.getWorldDirection(fwd);
   right.crossVectors(fwd, up).normalize();

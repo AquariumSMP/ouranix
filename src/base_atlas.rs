@@ -291,6 +291,7 @@ pub struct LoadedBaseAtlas {
     pub is_procedural_fallback: bool,
     pub client_jars_dir: PathBuf,
     pub diagnostics: AtlasDiagnostics,
+    pub vanilla_models: Option<std::sync::Arc<crate::vanilla_jar_models::VanillaJarModels>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1129,7 +1130,7 @@ pub fn scan_client_jars_dir(dir: &Path) -> Option<PathBuf> {
         .find(|cand| jar_contains_vanilla_block_textures(cand))
 }
 
-const ATLAS_EXTRACTOR_VERSION: &str = "v4";
+const ATLAS_EXTRACTOR_VERSION: &str = "v5";
 
 fn jar_stamp_with_sha(path: &Path, sha256_hex: &str) -> String {
     let meta = fs::metadata(path).ok();
@@ -1446,14 +1447,29 @@ fn load_or_synthesize_base_atlas_inner(
         && let Ok(raw_png) = fs::read(&atlas_path)
         && let Ok(dyn_img) = crate::io_guard::decode_image_standard(&raw_png)
     {
+        let cached_stamp = fs::read_to_string(&stamp_path)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let vanilla_models =
+            crate::vanilla_jar_models::VanillaJarModels::load_cached(assets_dir, &cached_stamp);
+        let eff_grid = vanilla_models
+            .as_ref()
+            .map(|vm| vm.grid_cols.max(base_grid))
+            .unwrap_or(base_grid);
+        let eff_tile_count = vanilla_models
+            .as_ref()
+            .map(|vm| vm.total_tiles.max(base_tile_count))
+            .unwrap_or(base_tile_count);
+        let eff_atlas_px = eff_grid * tile_px;
         let img = dyn_img.to_rgba8();
         let (aw, ah) = img.dimensions();
-        if aw >= atlas_px && ah >= atlas_px {
+        if aw >= eff_atlas_px && ah >= eff_atlas_px {
             let raw_rgba = img.into_raw();
-            let mut base_tiles: Vec<[u8; 1024]> = Vec::with_capacity(base_tile_count);
-            for tidx in 0..base_tile_count {
-                let tx = (tidx as u32) % base_grid;
-                let ty = (tidx as u32) / base_grid;
+            let mut base_tiles: Vec<[u8; 1024]> = Vec::with_capacity(eff_tile_count);
+            for tidx in 0..eff_tile_count {
+                let tx = (tidx as u32) % eff_grid;
+                let ty = (tidx as u32) / eff_grid;
                 let mut tile = [0u8; 1024];
                 for py in 0..16u32 {
                     let src_off = (((ty * 16 + py) * aw + tx * 16) * 4) as usize;
@@ -1465,6 +1481,16 @@ fn load_or_synthesize_base_atlas_inner(
                 }
                 base_tiles.push(tile);
             }
+            let mut eff_meta_json = base_meta_json;
+            let mut eff_meta_str = meta_str;
+            if eff_grid != base_grid || eff_tile_count != base_tile_count {
+                eff_meta_json["grid_cols"] = serde_json::json!(eff_grid);
+                eff_meta_json["atlas_px"] = serde_json::json!(eff_atlas_px);
+                eff_meta_json["tile_count"] = serde_json::json!(eff_tile_count);
+                if let Ok(s) = serde_json::to_string(&eff_meta_json) {
+                    eff_meta_str = s;
+                }
+            }
             let src_lbl = match &preferred_jar {
                 Some((jp, origin)) => {
                     let jn = jp
@@ -1475,7 +1501,6 @@ fn load_or_synthesize_base_atlas_inner(
                 }
                 None => "Local Cache (assets/atlas.png)".to_string(),
             };
-            let cached_stamp = fs::read_to_string(&stamp_path).unwrap_or_default();
             let mut diagnostics = fs::read_to_string(&diag_path)
                 .ok()
                 .and_then(|raw| serde_json::from_str::<AtlasDiagnostics>(&raw).ok())
@@ -1485,7 +1510,7 @@ fn load_or_synthesize_base_atlas_inner(
                     mod_cache_hit: false,
                     jar_sha256: stamp_sha256(&cached_stamp),
                     total_vanilla_blocks: vanilla_block_tiles.len(),
-                    extracted_vanilla_tiles: base_tile_count,
+                    extracted_vanilla_tiles: eff_tile_count,
                     ..Default::default()
                 });
             diagnostics.atlas_mode = "vanilla_jar".to_string();
@@ -1494,20 +1519,21 @@ fn load_or_synthesize_base_atlas_inner(
                 diagnostics.jar_sha256 = stamp_sha256(&cached_stamp);
             }
             return LoadedBaseAtlas {
-                grid_cols: base_grid,
+                grid_cols: eff_grid,
                 tile_px,
-                atlas_px,
-                tile_count: base_tile_count,
+                atlas_px: eff_atlas_px,
+                tile_count: eff_tile_count,
                 base_tiles,
                 atlas_rgba: raw_rgba,
                 atlas_png_bytes: raw_png,
-                meta_str,
-                base_meta_json,
+                meta_str: eff_meta_str,
+                base_meta_json: eff_meta_json,
                 vanilla_block_tiles,
                 source_label: src_lbl,
                 is_procedural_fallback: false,
                 client_jars_dir,
                 diagnostics,
+                vanilla_models: vanilla_models.map(std::sync::Arc::new),
             };
         }
     }
@@ -1572,10 +1598,39 @@ fn load_or_synthesize_base_atlas_inner(
                     base_tiles[idx].copy_from_slice(px);
                 }
             }
-            let (atlas_rgba, atlas_png_bytes) =
-                pack_tiles_rgba_and_png(&base_tiles, base_grid, tile_px);
             let jar_sha = sha256_bytes_hex(&jar_bytes);
             let stamp_str = jar_stamp_with_sha(&jar_path, &jar_sha);
+
+            // Runtime extraction of official vanilla blockstates/models/textures & entity textures from user's local client.jar!
+            let mut eff_grid = base_grid;
+            let mut eff_meta_json = base_meta_json;
+            let mut eff_meta_str = meta_str;
+            let mut extracted_model_count = 0usize;
+            let vanilla_models = if let Some((vmodels, new_grid)) =
+                crate::vanilla_jar_models::extract_vanilla_jar_models_and_tiles(
+                    &jar_bytes,
+                    &stamp_str,
+                    &mut base_tiles,
+                ) {
+                eff_grid = new_grid.max(base_grid);
+                extracted_model_count = vmodels.blocks.len();
+                vmodels.save_cached(assets_dir);
+                Some(std::sync::Arc::new(vmodels))
+            } else {
+                None
+            };
+            let eff_tile_count = base_tiles.len();
+            let eff_atlas_px = eff_grid * tile_px;
+            if eff_grid != base_grid || eff_tile_count != base_tile_count {
+                eff_meta_json["grid_cols"] = serde_json::json!(eff_grid);
+                eff_meta_json["atlas_px"] = serde_json::json!(eff_atlas_px);
+                eff_meta_json["tile_count"] = serde_json::json!(eff_tile_count);
+                if let Ok(s) = serde_json::to_string(&eff_meta_json) {
+                    eff_meta_str = s;
+                }
+            }
+            let (atlas_rgba, atlas_png_bytes) =
+                pack_tiles_rgba_and_png(&base_tiles, eff_grid, tile_px);
 
             // Compute structured vanilla diagnostics (blocks missing textures in this client JAR)
             type VanillaTileEntry = (u16, u16, u16, [u8; 3]);
@@ -1622,25 +1677,33 @@ fn load_or_synthesize_base_atlas_inner(
             if let Ok(diag_bytes) = serde_json::to_vec(&diagnostics) {
                 let _ = crate::projects::write_file_atomic(&diag_path, &diag_bytes, false);
             }
-            let resolved_label = format!(
-                "{} ({}, {} tiles extracted locally)",
-                origin_label, jar_name, overlay.info.replaced_tiles
-            );
+            let resolved_label = if extracted_model_count > 0 {
+                format!(
+                    "{} ({}, {} tiles + {} vanilla models extracted locally)",
+                    origin_label, jar_name, eff_tile_count, extracted_model_count
+                )
+            } else {
+                format!(
+                    "{} ({}, {} tiles extracted locally)",
+                    origin_label, jar_name, overlay.info.replaced_tiles
+                )
+            };
             return LoadedBaseAtlas {
-                grid_cols: base_grid,
+                grid_cols: eff_grid,
                 tile_px,
-                atlas_px,
-                tile_count: base_tile_count,
+                atlas_px: eff_atlas_px,
+                tile_count: eff_tile_count,
                 base_tiles,
                 atlas_rgba,
                 atlas_png_bytes,
-                meta_str,
-                base_meta_json,
+                meta_str: eff_meta_str,
+                base_meta_json: eff_meta_json,
                 vanilla_block_tiles,
                 source_label: resolved_label,
                 is_procedural_fallback: false,
                 client_jars_dir,
                 diagnostics,
+                vanilla_models,
             };
         }
     }
@@ -1687,6 +1750,7 @@ fn load_or_synthesize_base_atlas_inner(
         is_procedural_fallback: true,
         client_jars_dir,
         diagnostics,
+        vanilla_models: None,
     }
 }
 

@@ -108,11 +108,68 @@ impl ModRegistry {
         &mut self,
         loaded: crate::base_atlas::LoadedBaseAtlas,
     ) -> (bool, String, u32, u64) {
-        let base_n = loaded.base_tiles.len();
+        let old_base_n = self.base_tiles.len();
+        let new_base_n = loaded.base_tiles.len();
+        let ext_tiles = if self.tiles.len() > old_base_n {
+            self.tiles[old_base_n..].to_vec()
+        } else {
+            Vec::new()
+        };
+        let mut next_tiles = Vec::with_capacity(new_base_n + ext_tiles.len());
+        next_tiles.extend_from_slice(&loaded.base_tiles);
+        next_tiles.extend_from_slice(&ext_tiles);
         self.base_tiles = loaded.base_tiles;
-        for i in 0..base_n.min(self.tiles.len()) {
-            self.tiles[i] = self.base_tiles[i];
+        self.tiles = next_tiles;
+        self.vanilla_block_tiles = loaded.vanilla_block_tiles;
+        self.base_meta_json = loaded.base_meta_json;
+        self.vanilla_models = loaded.vanilla_models;
+
+        // If vanilla tile count changed while mod/head extension tiles are live, shift extension tile indices cleanly!
+        if new_base_n != old_base_n && !ext_tiles.is_empty() {
+            let delta = (new_base_n as i64) - (old_base_n as i64);
+            let old_lim = old_base_n as u16;
+            let shift_tile = |t: u16| -> u16 {
+                if t >= old_lim {
+                    ((t as i64) + delta).clamp(0, u16::MAX as i64) as u16
+                } else {
+                    t
+                }
+            };
+            for t in self.tex_key_to_tile.values_mut() {
+                *t = shift_tile(*t);
+            }
+            let old_anim = std::mem::take(&mut self.animated_mod_tiles);
+            for (k, v) in old_anim {
+                self.animated_mod_tiles.insert(shift_tile(k), v);
+            }
+            for rh in self.custom_heads.values_mut() {
+                for t in &mut rh.face_tiles {
+                    *t = shift_tile(*t);
+                }
+                if let Some(ref mut ht) = rh.hat_tiles {
+                    for t in ht {
+                        *t = shift_tile(*t);
+                    }
+                }
+            }
+            for mb in self.blocks.values_mut() {
+                mb.top_tile = shift_tile(mb.top_tile);
+                mb.side_tile = shift_tile(mb.side_tile);
+                mb.bottom_tile = shift_tile(mb.bottom_tile);
+                if let Some(ref mut arc_def) = mb.model_def {
+                    let mut cloned = (**arc_def).clone();
+                    for cm in &mut cloned.models {
+                        for el in &mut cm.elements {
+                            for f in el.faces.iter_mut().flatten() {
+                                f.tile = shift_tile(f.tile);
+                            }
+                        }
+                    }
+                    *arc_def = Arc::new(cloned);
+                }
+            }
         }
+
         self.atlas_source = loaded.source_label.clone();
         self.atlas_is_fallback = loaded.is_procedural_fallback;
         self.allow_auto_mc_jar = true;

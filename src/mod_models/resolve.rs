@@ -734,11 +734,12 @@ pub fn resolve_raw_model(
                         ("minecraft".to_string(), par_tr.to_lowercase())
                     }
                 };
-                if pns == "minecraft" {
-                    vanilla_parent = Some(format!("minecraft:{}", pp));
+                let next_key = format!("{}:{}", pns, pp);
+                if pns == "minecraft" && !model_files.contains_key(&next_key) {
+                    vanilla_parent = Some(next_key);
                     break;
                 }
-                cur_key = format!("{}:{}", pns, pp);
+                cur_key = next_key;
             }
             None => break,
         }
@@ -869,11 +870,12 @@ pub(super) fn resolve_raw_model_with_overrides(
                         ("minecraft".to_string(), par_tr.to_lowercase())
                     }
                 };
-                if pns == "minecraft" {
-                    vanilla_parent = Some(format!("minecraft:{}", pp));
+                let next_key = format!("{}:{}", pns, pp);
+                if pns == "minecraft" && !model_files.contains_key(&next_key) {
+                    vanilla_parent = Some(next_key);
                     break;
                 }
-                cur_key = format!("{}:{}", pns, pp);
+                cur_key = next_key;
             }
             None => break,
         }

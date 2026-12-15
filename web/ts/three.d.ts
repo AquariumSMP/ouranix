@@ -239,6 +239,7 @@ declare module "three" {
 
   interface MaterialParameters {
     side?: number; transparent?: boolean; opacity?: number; depthWrite?: boolean; depthTest?: boolean;
+    polygonOffset?: boolean; polygonOffsetFactor?: number; polygonOffsetUnits?: number;
   }
   type Uniforms = Record<string, IUniform>;
   export class ShaderMaterial<U extends Uniforms = Uniforms> extends Material {

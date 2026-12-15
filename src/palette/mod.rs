@@ -10,6 +10,7 @@ mod shapes;
 #[cfg(test)]
 mod tests;
 mod vanilla_models;
+mod vanilla_models_extra;
 
 pub use geometry::{
     biome_tint_code, block_tint_kind, build_sub_boxes, build_sub_boxes_ex, camera_tint_code,
@@ -34,9 +35,6 @@ struct AtlasBlockEntry {
 
 #[derive(Debug, Deserialize)]
 struct AtlasMetaFile {
-    grid_cols: u32,
-    tile_px: u32,
-    atlas_px: u32,
     #[serde(default)]
     valid_blocks: Vec<String>,
     #[serde(default)]
@@ -78,6 +76,7 @@ pub struct Palette {
     pub atlas_rgba: Arc<Vec<u8>>,
     meta_blocks: HashMap<String, AtlasBlockEntry>,
     extra_tiles: HashMap<String, u16>,
+    pub vanilla_models: Option<Arc<crate::vanilla_jar_models::VanillaJarModels>>,
     mod_blocks: HashMap<String, ModBlockVisual>,
     custom_heads: HashMap<String, crate::custom_heads::CustomHeadPaletteEntry>,
     valid_blocks: HashSet<String>,
@@ -109,9 +108,6 @@ impl Palette {
             );
             serde_json::from_str(crate::base_atlas::embedded_cleanroom_atlas_meta_json())
                 .unwrap_or(AtlasMetaFile {
-                    grid_cols: 32,
-                    tile_px: 16,
-                    atlas_px: 512,
                     valid_blocks: Vec::new(),
                     extra_tiles: HashMap::new(),
                     blocks: HashMap::new(),
@@ -247,12 +243,13 @@ impl Palette {
 
         let mut pal = Self {
             target_version: crate::mc_version::McVersion::V1_21_11,
-            grid_cols: meta.grid_cols,
-            tile_px: meta.tile_px,
-            atlas_px: meta.atlas_px,
+            grid_cols: loaded.grid_cols,
+            tile_px: loaded.tile_px,
+            atlas_px: loaded.atlas_px,
             atlas_rgba: Arc::new(atlas_rgba),
             meta_blocks: meta.blocks,
             extra_tiles: meta.extra_tiles,
+            vanilla_models: loaded.vanilla_models,
             mod_blocks: HashMap::new(),
             custom_heads: HashMap::new(),
             valid_blocks,
@@ -952,8 +949,57 @@ impl Palette {
                     live_mod_conn: None,
                 }
             }
-        } else if matches!(
-            base.as_str(),
+        } else {
+            self.resolve_vanilla_visual(&base, &full, is_waterlogged)
+        };
+        let bn = vis.base_name.as_str();
+        if bn.ends_with("_leaves")
+            || bn.ends_with("_stained_glass")
+            || matches!(
+                bn,
+                "nether_wart_block"
+                    | "warped_wart_block"
+                    | "azalea"
+                    | "flowering_azalea"
+                    | "moss_block"
+                    | "moss_carpet"
+                    | "pink_petals"
+                    | "spore_blossom"
+                    | "vine"
+                    | "fern"
+                    | "large_fern"
+                    | "bamboo"
+                    | "hanging_roots"
+                    | "lily_pad"
+                    | "sugar_cane"
+                    | "dead_bush"
+                    | "sweet_berry_bush"
+                    | "yellow_terracotta"
+                    | "orange_terracotta"
+            )
+        {
+            self.has_canopy_blocks = true;
+        }
+        if (bn.ends_with("_wood") && !bn.starts_with("stripped_"))
+            || matches!(bn, "crimson_hyphae" | "warped_hyphae")
+        {
+            self.has_tree_bark_blocks = true;
+        }
+        self.spec_to_id.insert(full, id);
+        self.id_to_vis.push(vis);
+        id
+    }
+
+    /// Resolve visual geometry, tiles, alpha/emissive flags, and optional baked 3D model for any
+    /// `minecraft:*` vanilla blockstate. Shared by `get_or_insert` and `sync_from_mods`.
+    pub(super) fn resolve_vanilla_visual(
+        &self,
+        base: &str,
+        full: &str,
+        is_waterlogged: bool,
+    ) -> BlockVisual {
+        if matches!(
+            base,
             "player_head"
                 | "player_wall_head"
                 | "skeleton_skull"
@@ -970,22 +1016,22 @@ impl Palette {
                 | "dragon_wall_head"
         ) {
             let is_wall = base.contains("_wall_");
-            let rotation = extract_prop(&full, "rotation")
+            let rotation = extract_prop(full, "rotation")
                 .and_then(|s| s.parse::<u8>().ok())
                 .unwrap_or(0)
                 & 15;
-            let wall_facing = match extract_prop(&full, "facing") {
+            let wall_facing = match extract_prop(full, "facing") {
                 Some("south") => 1,
                 Some("east") => 2,
                 Some("west") => 3,
                 _ => 0,
             };
             if let Some(ch) =
-                extract_prop(&full, "ouranix_head").and_then(|hid| self.custom_heads.get(hid))
+                extract_prop(full, "ouranix_head").and_then(|hid| self.custom_heads.get(hid))
             {
-                BlockVisual {
-                    full_spec: full.clone(),
-                    base_name: base.clone(),
+                return BlockVisual {
+                    full_spec: full.to_string(),
+                    base_name: base.to_string(),
                     top_tile: ch.face_tiles[crate::custom_heads::HEAD_TOP],
                     side_tile: ch.face_tiles[crate::custom_heads::HEAD_FRONT],
                     bottom_tile: ch.face_tiles[crate::custom_heads::HEAD_BOTTOM],
@@ -1005,55 +1051,414 @@ impl Palette {
                         ch.hat_masks,
                     )),
                     live_mod_conn: None,
-                }
-            } else {
-                let fb_key = match base.as_str() {
-                    "skeleton_skull" | "skeleton_wall_skull" => "bone_block",
-                    "wither_skeleton_skull" | "wither_skeleton_wall_skull" => "blackstone",
-                    "zombie_head" | "zombie_wall_head" => "green_terracotta",
-                    "creeper_head" | "creeper_wall_head" => "lime_terracotta",
-                    "piglin_head" | "piglin_wall_head" => "stripped_acacia_wood",
-                    "dragon_head" | "dragon_wall_head" => "obsidian",
-                    _ => "smooth_sandstone",
                 };
-                let fb = self
-                    .meta_blocks
-                    .get(&base)
-                    .or_else(|| self.meta_blocks.get(fb_key))
-                    .or_else(|| self.meta_blocks.get("stone_bricks"));
-                let (ft, frgb) = fb.map(|e| (e.side, e.rgb)).unwrap_or((0, [190, 165, 130]));
-                BlockVisual {
-                    full_spec: full.clone(),
-                    base_name: base.clone(),
-                    top_tile: ft,
-                    side_tile: ft,
-                    bottom_tile: ft,
-                    rgb: frgb,
-                    transparent: false,
-                    emissive: false,
-                    is_water: false,
-                    is_waterlogged,
-                    shape: BlockShape::FullCube,
-                    is_full_cube: false,
-                    baked_model: Some(crate::custom_heads::build_custom_head_baked_model(
-                        is_wall,
-                        rotation,
-                        wall_facing,
-                        [ft; 6],
-                        None,
-                        None,
-                    )),
-                    live_mod_conn: None,
+            }
+            let fb_key = match base {
+                "skeleton_skull" | "skeleton_wall_skull" => "bone_block",
+                "wither_skeleton_skull" | "wither_skeleton_wall_skull" => "blackstone",
+                "zombie_head" | "zombie_wall_head" => "green_terracotta",
+                "creeper_head" | "creeper_wall_head" => "lime_terracotta",
+                "piglin_head" | "piglin_wall_head" => "stripped_acacia_wood",
+                "dragon_head" | "dragon_wall_head" => "obsidian",
+                _ => "smooth_sandstone",
+            };
+            let fb = self
+                .meta_blocks
+                .get(base)
+                .or_else(|| self.meta_blocks.get(fb_key))
+                .or_else(|| self.meta_blocks.get("stone_bricks"));
+            let (ft, frgb) = fb.map(|e| (e.side, e.rgb)).unwrap_or((0, [190, 165, 130]));
+            return BlockVisual {
+                full_spec: full.to_string(),
+                base_name: base.to_string(),
+                top_tile: ft,
+                side_tile: ft,
+                bottom_tile: ft,
+                rgb: frgb,
+                transparent: false,
+                emissive: false,
+                is_water: false,
+                is_waterlogged,
+                shape: BlockShape::FullCube,
+                is_full_cube: false,
+                baked_model: Some(crate::custom_heads::build_custom_head_baked_model(
+                    is_wall,
+                    rotation,
+                    wall_facing,
+                    [ft; 6],
+                    None,
+                    None,
+                )),
+                live_mod_conn: None,
+            };
+        }
+
+        let shape = classify_shape(base, full);
+
+        // 1. BlockEntityRenderer vanilla families (`*_bed`, `chest`/`ender_chest`/`*_copper_chest`,
+        //    `*_sign`/`*_wall_sign`, `*_hanging_sign`/`*_wall_hanging_sign`) have no JSON `elements` in
+        //    Mojang's client JAR — build authentic 3D geometry backed by runtime-extracted entity textures!
+        if matches!(
+            shape,
+            BlockShape::Bed
+                | BlockShape::ChestLike
+                | BlockShape::Sign { .. }
+                | BlockShape::HangingSign { .. }
+        ) {
+            let oak_planks_tile = self
+                .meta_blocks
+                .get("oak_planks")
+                .map(|c| c.side)
+                .unwrap_or(0);
+            let white_wool_tile = self
+                .meta_blocks
+                .get("white_wool")
+                .map(|c| c.side)
+                .unwrap_or(oak_planks_tile);
+            let iron_chain_tile = self
+                .vanilla_models
+                .as_ref()
+                .and_then(|vm| {
+                    vm.tex_stem_to_tile
+                        .get("minecraft:block/iron_chain")
+                        .or_else(|| vm.tex_stem_to_tile.get("minecraft:block/chain"))
+                        .copied()
+                })
+                .or_else(|| {
+                    self.meta_blocks
+                        .get("iron_chain")
+                        .or_else(|| self.meta_blocks.get("chain"))
+                        .map(|c| c.side)
+                })
+                .unwrap_or(oak_planks_tile);
+
+            let fallback_entry = self.meta_blocks.get(base).or_else(|| {
+                if let Some(color) = base.strip_suffix("_bed") {
+                    self.meta_blocks.get(&format!("{}_wool", color))
+                } else if base == "ender_chest" {
+                    self.meta_blocks.get("obsidian")
+                } else if base.contains("copper_chest") {
+                    let cu = if base.contains("oxidized_") {
+                        "oxidized_copper"
+                    } else if base.contains("weathered_") {
+                        "weathered_copper"
+                    } else if base.contains("exposed_") {
+                        "exposed_copper"
+                    } else {
+                        "copper_block"
+                    };
+                    self.meta_blocks.get(cu)
+                } else if let Some(wood) = base
+                    .strip_suffix("_wall_hanging_sign")
+                    .or_else(|| base.strip_suffix("_hanging_sign"))
+                    .or_else(|| base.strip_suffix("_wall_sign"))
+                    .or_else(|| base.strip_suffix("_sign"))
+                {
+                    self.meta_blocks
+                        .get(&format!("{}_planks", wood))
+                        .or_else(|| self.meta_blocks.get("oak_planks"))
+                } else {
+                    self.meta_blocks.get("oak_planks")
+                }
+            });
+            let (fb_tile, fb_rgb) = fallback_entry
+                .map(|e| (e.side, e.rgb))
+                .unwrap_or((oak_planks_tile, [162, 130, 78]));
+            let entity_tiles = self.vanilla_models.as_ref().map(|vm| &vm.entity_tiles);
+            let baked = vanilla_models_extra::build_entity_baked_model(
+                base,
+                full,
+                shape,
+                fb_tile,
+                oak_planks_tile,
+                white_wool_tile,
+                iron_chain_tile,
+                entity_tiles,
+            );
+            let preview_tile = entity_tiles
+                .and_then(|et| {
+                    if let Some(color) = base.strip_suffix("_bed") {
+                        et.get(&format!("bed_{}_foot_top", color)).copied()
+                    } else if base == "ender_chest" {
+                        et.get("chest_ender_front").copied()
+                    } else if base == "trapped_chest" {
+                        et.get("chest_trapped_front")
+                            .or_else(|| et.get("chest_normal_front"))
+                            .copied()
+                    } else if base == "chest" {
+                        et.get("chest_normal_front").copied()
+                    } else if let Some(wood) = base
+                        .strip_suffix("_wall_hanging_sign")
+                        .or_else(|| base.strip_suffix("_hanging_sign"))
+                    {
+                        et.get(&format!("hsign_{}", wood)).copied()
+                    } else if let Some(wood) = base
+                        .strip_suffix("_wall_sign")
+                        .or_else(|| base.strip_suffix("_sign"))
+                    {
+                        et.get(&format!("sign_{}", wood)).copied()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(fb_tile);
+            return BlockVisual {
+                full_spec: full.to_string(),
+                base_name: base.to_string(),
+                top_tile: preview_tile,
+                side_tile: preview_tile,
+                bottom_tile: preview_tile,
+                rgb: fb_rgb,
+                transparent: false,
+                emissive: false,
+                is_water: false,
+                is_waterlogged,
+                shape,
+                is_full_cube: false,
+                baked_model: baked,
+                live_mod_conn: None,
+            };
+        }
+
+        // 2. Runtime-compiled official Mojang JSON blockstates & models from user's local `client.jar`!
+        //    Bare fences/walls/panes without explicit directional props keep `baked_model: None` so live
+        //    neighbor auto-connection still works seamlessly; explicit blockstates (e.g. Debug World /
+        //    `.litematic` / `.mca`) bake their exact Mojang multipart geometry!
+        let has_explicit_conn = matches!(
+            shape,
+            BlockShape::FencePost | BlockShape::WallPost | BlockShape::PaneThin
+        ) && (extract_prop(full, "north").is_some()
+            || extract_prop(full, "south").is_some()
+            || extract_prop(full, "east").is_some()
+            || extract_prop(full, "west").is_some()
+            || extract_prop(full, "up").is_some());
+        let allow_jar_model = match shape {
+            BlockShape::Fluid { .. } => false,
+            BlockShape::FencePost | BlockShape::WallPost | BlockShape::PaneThin => {
+                has_explicit_conn
+            }
+            _ => true,
+        };
+        let use_pass1_grass_or_leaves = (base == "grass_block"
+            && !matches!(extract_prop(full, "snowy"), Some("true")))
+            || base.ends_with("_leaves");
+
+        if allow_jar_model
+            && !use_pass1_grass_or_leaves
+            && let Some(vm) = self.vanilla_models.as_ref()
+            && let Some(vcb) = vm.blocks.get(base)
+        {
+            let meta_emissive = self
+                .meta_blocks
+                .get(base)
+                .map(|m| m.emissive)
+                .unwrap_or(false);
+            let campfire_unlit = matches!(shape, BlockShape::Campfire)
+                && matches!(extract_prop(full, "lit"), Some("false"));
+            let candle_unlit =
+                (base == "candle" || base.ends_with("_candle") || base.ends_with("_candle_cake"))
+                    && !matches!(extract_prop(full, "lit"), Some("true"));
+            let is_lightning = base.ends_with("lightning_rod");
+            let lightning_unlit =
+                is_lightning && !matches!(extract_prop(full, "powered"), Some("true"));
+            let is_copper_bulb = base.ends_with("copper_bulb");
+            let copper_bulb_lit =
+                is_copper_bulb && matches!(extract_prop(full, "lit"), Some("true"));
+            let copper_bulb_unlit = is_copper_bulb && !copper_bulb_lit;
+            let redstone_torch_unlit = matches!(base, "redstone_torch" | "redstone_wall_torch")
+                && matches!(extract_prop(full, "lit"), Some("false"));
+            let redstone_lamp_lit =
+                base == "redstone_lamp" && matches!(extract_prop(full, "lit"), Some("true"));
+            let redstone_lamp_unlit = base == "redstone_lamp" && !redstone_lamp_lit;
+            let furnace_lit = matches!(base, "furnace" | "blast_furnace" | "smoker")
+                && matches!(extract_prop(full, "lit"), Some("true"));
+            let repeater_or_comp_lit = matches!(base, "repeater" | "comparator")
+                && matches!(extract_prop(full, "powered"), Some("true"));
+            let emissive = !campfire_unlit
+                && !candle_unlit
+                && !lightning_unlit
+                && !copper_bulb_unlit
+                && !redstone_torch_unlit
+                && !redstone_lamp_unlit
+                && (meta_emissive
+                    || copper_bulb_lit
+                    || redstone_lamp_lit
+                    || furnace_lit
+                    || repeater_or_comp_lit
+                    || matches!(
+                        base,
+                        "fire"
+                            | "soul_fire"
+                            | "nether_portal"
+                            | "lava_cauldron"
+                            | "jack_o_lantern"
+                            | "beacon"
+                            | "conduit"
+                            | "glowstone"
+                            | "sea_lantern"
+                            | "shroomlight"
+                            | "ochre_froglight"
+                            | "verdant_froglight"
+                            | "pearlescent_froglight"
+                            | "magma_block"
+                            | "end_rod"
+                            | "amethyst_cluster"
+                    )
+                    || matches!(
+                        shape,
+                        BlockShape::Lantern { .. }
+                            | BlockShape::Torch
+                            | BlockShape::WallTorch { .. }
+                    ));
+            let transparent = vcb.has_translucent
+                || matches!(
+                    base,
+                    "glass"
+                        | "tinted_glass"
+                        | "ice"
+                        | "nether_portal"
+                        | "slime_block"
+                        | "honey_block"
+                )
+                || base.ends_with("_stained_glass")
+                || base.ends_with("_stained_glass_pane");
+
+            let mut baked_opt = vcb.model_def.bake_for_spec(
+                full,
+                &vcb.properties,
+                transparent,
+                emissive,
+                vcb.has_cutout,
+            );
+            if let Some(ref mut bm) = baked_opt {
+                if base == "redstone_wire" {
+                    let power = extract_prop(full, "power")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .unwrap_or(0);
+                    if power == 0 {
+                        let dot_on = vm
+                            .tex_stem_to_tile
+                            .get("minecraft:block/redstone_dust_dot")
+                            .copied();
+                        let l0_on = vm
+                            .tex_stem_to_tile
+                            .get("minecraft:block/redstone_dust_line0")
+                            .copied();
+                        let l1_on = vm
+                            .tex_stem_to_tile
+                            .get("minecraft:block/redstone_dust_line1")
+                            .copied();
+                        let dot_off = vm.entity_tiles.get("redstone_dust_dot_off").copied();
+                        let l0_off = vm.entity_tiles.get("redstone_dust_line0_off").copied();
+                        let l1_off = vm.entity_tiles.get("redstone_dust_line1_off").copied();
+                        for b in &mut bm.boxes {
+                            for f in &mut b.faces {
+                                if !f.present {
+                                    continue;
+                                }
+                                if Some(f.tile) == dot_on
+                                    && let Some(off) = dot_off
+                                {
+                                    f.tile = off;
+                                } else if Some(f.tile) == l0_on
+                                    && let Some(off) = l0_off
+                                {
+                                    f.tile = off;
+                                } else if Some(f.tile) == l1_on
+                                    && let Some(off) = l1_off
+                                {
+                                    f.tile = off;
+                                }
+                            }
+                        }
+                    }
+                }
+                if matches!(
+                    base,
+                    "red_mushroom_block"
+                        | "brown_mushroom_block"
+                        | "mushroom_stem"
+                        | "chiseled_bookshelf"
+                ) {
+                    bm.casts_shadow = true;
+                    bm.is_opaque_full_cube = true;
                 }
             }
-        } else if let Some(e) = self
+            let (top_tile, side_tile, bottom_tile) = if let Some(ref bm) = baked_opt {
+                let mut st_top: Option<u16> = None;
+                let mut st_side: Option<u16> = None;
+                let mut st_bot: Option<u16> = None;
+                for b in &bm.boxes {
+                    if st_top.is_none() && b.faces[crate::mod_models::FACE_UP].present {
+                        st_top = Some(b.faces[crate::mod_models::FACE_UP].tile);
+                    }
+                    if st_bot.is_none() && b.faces[crate::mod_models::FACE_DOWN].present {
+                        st_bot = Some(b.faces[crate::mod_models::FACE_DOWN].tile);
+                    }
+                    if st_side.is_none() {
+                        for &fi in &[
+                            crate::mod_models::FACE_NORTH,
+                            crate::mod_models::FACE_SOUTH,
+                            crate::mod_models::FACE_EAST,
+                            crate::mod_models::FACE_WEST,
+                        ] {
+                            if b.faces[fi].present {
+                                st_side = Some(b.faces[fi].tile);
+                                break;
+                            }
+                        }
+                    }
+                    if st_top.is_some() && st_side.is_some() && st_bot.is_some() {
+                        break;
+                    }
+                }
+                let def = st_side.or(st_top).or(st_bot).unwrap_or(vcb.side_tile);
+                (
+                    st_top.unwrap_or(def),
+                    st_side.unwrap_or(def),
+                    st_bot.unwrap_or(st_top.unwrap_or(def)),
+                )
+            } else if let Some(tiles) = vcb
+                .model_def
+                .resolve_uniform_cube_tiles(full, &vcb.properties)
+            {
+                tiles
+            } else {
+                (vcb.top_tile, vcb.side_tile, vcb.bottom_tile)
+            };
+            let baked_model = baked_opt.map(Arc::new);
+            let has_cutout = vcb.has_cutout || Self::is_non_occluding_vanilla_cube(base);
+            let is_full_cube = match &baked_model {
+                Some(bm) => bm.is_opaque_full_cube && !Self::is_non_occluding_vanilla_cube(base),
+                None => shape == BlockShape::FullCube && !transparent && !has_cutout,
+            };
+            return BlockVisual {
+                full_spec: full.to_string(),
+                base_name: base.to_string(),
+                top_tile,
+                side_tile,
+                bottom_tile,
+                rgb: vcb.rgb,
+                transparent,
+                emissive,
+                is_water: false,
+                is_waterlogged,
+                shape,
+                is_full_cube,
+                baked_model,
+                live_mod_conn: None,
+            };
+        }
+
+        // 3. Clean-room procedural fallback (when no client JAR is loaded, or for blocks handled by Pass 1 / fallback metadata)
+        if let Some(e) = self
             .meta_blocks
-            .get(&base)
+            .get(base)
             .or_else(|| {
                 base.strip_prefix("waxed_")
                     .and_then(|u| self.meta_blocks.get(u))
             })
-            .or_else(|| match base.as_str() {
+            .or_else(|| match base {
                 "chain" => self.meta_blocks.get("iron_chain"),
                 "grass" | "tall_grass" | "seagrass" | "tall_seagrass" => {
                     self.meta_blocks.get("short_grass")
@@ -1065,6 +1470,29 @@ impl Palette {
                     .or_else(|| self.meta_blocks.get("podzol")),
                 "moss_carpet" => self.meta_blocks.get("moss_block"),
                 "rose_bush" => self.meta_blocks.get("poppy"),
+                "azure_bluet" => self
+                    .meta_blocks
+                    .get("oxeye_daisy")
+                    .or_else(|| self.meta_blocks.get("lily_of_the_valley")),
+                "red_mushroom" => self
+                    .meta_blocks
+                    .get("red_mushroom_block")
+                    .or_else(|| self.meta_blocks.get("poppy")),
+                "brown_mushroom" => self
+                    .meta_blocks
+                    .get("brown_mushroom_block")
+                    .or_else(|| self.meta_blocks.get("dead_bush")),
+                "fire" => self
+                    .meta_blocks
+                    .get("torch")
+                    .or_else(|| self.meta_blocks.get("magma_block")),
+                "soul_fire" => self
+                    .meta_blocks
+                    .get("soul_torch")
+                    .or_else(|| self.meta_blocks.get("soul_lantern")),
+                "melon_stem" | "pumpkin_stem" | "attached_melon_stem" | "attached_pumpkin_stem" => {
+                    self.meta_blocks.get("short_grass")
+                }
                 "peony" => self
                     .meta_blocks
                     .get("pink_petals")
@@ -1141,7 +1569,6 @@ impl Palette {
                     .get("bamboo_planks")
                     .or_else(|| self.meta_blocks.get("oak_planks")),
                 "cake" => self.meta_blocks.get("white_wool"),
-                // Authentic material-matched fallback tiles for utility/detail vanilla blocks not directly keyed in atlas_meta["blocks"]!
                 "loom" | "beehive" | "bee_nest" => self.meta_blocks.get("oak_planks"),
                 "chiseled_bookshelf" => self
                     .meta_blocks
@@ -1234,7 +1661,6 @@ impl Palette {
                             .get(cu)
                             .or_else(|| self.meta_blocks.get("copper_block"));
                     }
-                    // MC 26.3 wool/concrete stairs & slabs: pull exact colored wool/concrete texture from atlas!
                     if let Some(stem) = other
                         .strip_suffix("_stairs")
                         .or_else(|| other.strip_suffix("_slab"))
@@ -1247,7 +1673,6 @@ impl Palette {
                 }
             })
         {
-            let shape = classify_shape(&base, &full);
             let cobble_tile = self
                 .meta_blocks
                 .get("cobblestone")
@@ -1288,7 +1713,7 @@ impl Palette {
                 .get("cauldron_inner")
                 .copied()
                 .unwrap_or(e.bottom);
-            let cauldron_content_tile = match base.as_str() {
+            let cauldron_content_tile = match base {
                 "water_cauldron" => self.meta_blocks.get("water").map(|w| (w.top, false)),
                 "lava_cauldron" => self.meta_blocks.get("lava").map(|l| (l.top, true)),
                 "powder_snow_cauldron" => {
@@ -1307,10 +1732,9 @@ impl Palette {
                 .copied()
                 .or_else(|| self.meta_blocks.get("pumpkin").map(|p| p.side))
                 .unwrap_or(e.side);
-            // Resolve stateful vanilla stage/moisture tiles (`wheat`/`carrots`/`potatoes`/`beetroots`/`nether_wart` + `farmland[moisture>0]`)
-            let crop_stage_tile = match base.as_str() {
+            let crop_stage_tile = match base {
                 "wheat" => {
-                    let age = extract_prop(&full, "age")
+                    let age = extract_prop(full, "age")
                         .and_then(|s| s.parse::<u8>().ok())
                         .unwrap_or(7)
                         .min(7);
@@ -1319,7 +1743,7 @@ impl Palette {
                         .copied()
                 }
                 "carrots" | "potatoes" => {
-                    let age = extract_prop(&full, "age")
+                    let age = extract_prop(full, "age")
                         .and_then(|s| s.parse::<u8>().ok())
                         .unwrap_or(7)
                         .min(7);
@@ -1334,7 +1758,7 @@ impl Palette {
                         .copied()
                 }
                 "beetroots" => {
-                    let age = extract_prop(&full, "age")
+                    let age = extract_prop(full, "age")
                         .and_then(|s| s.parse::<u8>().ok())
                         .unwrap_or(3)
                         .min(3);
@@ -1343,7 +1767,7 @@ impl Palette {
                         .copied()
                 }
                 "nether_wart" => {
-                    let age = extract_prop(&full, "age")
+                    let age = extract_prop(full, "age")
                         .and_then(|s| s.parse::<u8>().ok())
                         .unwrap_or(3)
                         .min(3);
@@ -1359,7 +1783,7 @@ impl Palette {
                 _ => None,
             };
             let eff_top = if base == "farmland"
-                && extract_prop(&full, "moisture")
+                && extract_prop(full, "moisture")
                     .and_then(|s| s.parse::<u8>().ok())
                     .is_some_and(|m| m > 0)
             {
@@ -1384,13 +1808,13 @@ impl Palette {
                     .map(|pe| {
                         (
                             pe.side,
-                            block_tint_kind(&base, 1) != 0 || block_tint_kind(pkey, 1) != 0,
+                            block_tint_kind(base, 1) != 0 || block_tint_kind(pkey, 1) != 0,
                         )
                     })
             });
             let baked_model = build_vanilla_baked_model(
-                &base,
-                &full,
+                base,
+                full,
                 shape,
                 VanillaModelTiles {
                     top_tile: eff_top,
@@ -1424,20 +1848,20 @@ impl Palette {
                         | BlockShape::Campfire
                 )
                 || base.ends_with("_bars");
-            let is_translucent_baked = matches!(base.as_str(), "honey_block" | "slime_block");
+            let is_translucent_baked = matches!(base, "honey_block" | "slime_block");
             let transparent = (e.transparent && !is_cutout_shape)
                 || base.contains("glass_pane")
                 || is_translucent_baked;
             let campfire_unlit = matches!(shape, BlockShape::Campfire)
-                && matches!(extract_prop(&full, "lit"), Some("false"));
+                && matches!(extract_prop(full, "lit"), Some("false"));
             let candle_unlit = (base == "candle" || base.ends_with("_candle"))
-                && !matches!(extract_prop(&full, "lit"), Some("true"));
+                && !matches!(extract_prop(full, "lit"), Some("true"));
             let is_lightning = base.ends_with("lightning_rod");
             let lightning_unlit =
-                is_lightning && !matches!(extract_prop(&full, "powered"), Some("true"));
+                is_lightning && !matches!(extract_prop(full, "powered"), Some("true"));
             let is_copper_bulb = base.ends_with("copper_bulb");
             let copper_bulb_lit =
-                is_copper_bulb && matches!(extract_prop(&full, "lit"), Some("true"));
+                is_copper_bulb && matches!(extract_prop(full, "lit"), Some("true"));
             let copper_bulb_unlit = is_copper_bulb && !copper_bulb_lit;
             let emissive = !campfire_unlit
                 && !candle_unlit
@@ -1454,11 +1878,11 @@ impl Palette {
                     || (matches!(shape, BlockShape::EndRod { .. }) && !is_lightning)
                     || base.contains("beacon")
                     || base == "conduit");
-            let has_cutout = Self::is_non_occluding_vanilla_cube(&base)
+            let has_cutout = Self::is_non_occluding_vanilla_cube(base)
                 || self.block_has_cutout_tiles(eff_top, eff_side, eff_bot);
             BlockVisual {
-                full_spec: full.clone(),
-                base_name: base.clone(),
+                full_spec: full.to_string(),
+                base_name: base.to_string(),
                 top_tile: eff_top,
                 side_tile: eff_side,
                 bottom_tile: eff_bot,
@@ -1476,7 +1900,6 @@ impl Palette {
                 live_mod_conn: None,
             }
         } else {
-            let shape = classify_shape(&base, &full);
             let fallback = self.meta_blocks.get("stone_bricks");
             let (t, rgb) = match fallback {
                 Some(f) => (f.side, f.rgb),
@@ -1491,10 +1914,10 @@ impl Palette {
                     shape,
                     BlockShape::EndRod { .. } | BlockShape::Torch | BlockShape::WallTorch { .. }
                 );
-            let has_cutout = Self::is_non_occluding_vanilla_cube(&base);
+            let has_cutout = Self::is_non_occluding_vanilla_cube(base);
             BlockVisual {
-                full_spec: full.clone(),
-                base_name: base.clone(),
+                full_spec: full.to_string(),
+                base_name: base.to_string(),
                 top_tile: t,
                 side_tile: t,
                 bottom_tile: t,
@@ -1508,43 +1931,7 @@ impl Palette {
                 baked_model: None,
                 live_mod_conn: None,
             }
-        };
-        let bn = vis.base_name.as_str();
-        if bn.ends_with("_leaves")
-            || bn.ends_with("_stained_glass")
-            || matches!(
-                bn,
-                "nether_wart_block"
-                    | "warped_wart_block"
-                    | "azalea"
-                    | "flowering_azalea"
-                    | "moss_block"
-                    | "moss_carpet"
-                    | "pink_petals"
-                    | "spore_blossom"
-                    | "vine"
-                    | "fern"
-                    | "large_fern"
-                    | "bamboo"
-                    | "hanging_roots"
-                    | "lily_pad"
-                    | "sugar_cane"
-                    | "dead_bush"
-                    | "sweet_berry_bush"
-                    | "yellow_terracotta"
-                    | "orange_terracotta"
-            )
-        {
-            self.has_canopy_blocks = true;
         }
-        if (bn.ends_with("_wood") && !bn.starts_with("stripped_"))
-            || matches!(bn, "crimson_hyphae" | "warped_hyphae")
-        {
-            self.has_tree_bark_blocks = true;
-        }
-        self.spec_to_id.insert(full, id);
-        self.id_to_vis.push(vis);
-        id
     }
 
     #[inline]

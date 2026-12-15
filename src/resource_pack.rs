@@ -166,7 +166,7 @@ pub fn scale_rgba_tile(src: &[u8], src_px: u32, dst_px: u32) -> Vec<u8> {
     dst
 }
 
-fn avg_opaque_rgb(rgba: &[u8]) -> [u8; 3] {
+pub(crate) fn avg_opaque_rgb(rgba: &[u8]) -> [u8; 3] {
     let mut r = 0u64;
     let mut g = 0u64;
     let mut b = 0u64;
@@ -185,21 +185,25 @@ fn avg_opaque_rgb(rgba: &[u8]) -> [u8; 3] {
     }
 }
 
-fn is_nearly_grayscale(rgba: &[u8]) -> bool {
-    let mut max_diff = 0i32;
+pub(crate) fn is_nearly_grayscale(rgba: &[u8]) -> bool {
+    let mut gray_n = 0usize;
     let mut n = 0usize;
     for px in rgba.as_chunks::<4>().0 {
         if px[3] >= 48 {
             let mx = px[0].max(px[1]).max(px[2]) as i32;
             let mn = px[0].min(px[1]).min(px[2]) as i32;
-            max_diff = max_diff.max(mx - mn);
+            if mx - mn <= 26 {
+                gray_n += 1;
+            }
             n += 1;
         }
     }
-    n > 0 && max_diff <= 26
+    // Require >= 75% grayscale pixels so vanilla `jungle_leaves` (92% grayscale + 18 yellow flower accents)
+    // still receives Mojang foliage biome tinting while pre-colored textures (`cherry_leaves`, `azalea_leaves`) do not!
+    n > 0 && gray_n * 4 >= n * 3
 }
 
-fn apply_tint_rgba(rgba: &mut [u8], tint: [u8; 3]) {
+pub(crate) fn apply_tint_rgba(rgba: &mut [u8], tint: [u8; 3]) {
     let tr = tint[0] as f32 / 255.0;
     let tg = tint[1] as f32 / 255.0;
     let tb = tint[2] as f32 / 255.0;
@@ -581,7 +585,7 @@ fn face_texture_candidates(block: &str) -> (Vec<String>, Vec<String>, Vec<String
     (top, side, bot)
 }
 
-fn should_tint_leaves(block: &str) -> bool {
+pub(crate) fn should_tint_leaves(block: &str) -> bool {
     matches!(
         block,
         "oak_leaves"
@@ -594,7 +598,7 @@ fn should_tint_leaves(block: &str) -> bool {
     )
 }
 
-fn should_tint_grass_plant(block: &str) -> bool {
+pub(crate) fn should_tint_grass_plant(block: &str) -> bool {
     matches!(
         block,
         "short_grass"
