@@ -4,6 +4,17 @@ All notable releases of **Ouranix** are summarized here.
 
 > **Release channel note**: Unstable pre-release archives (`vX.Y.Z-test.N`) are pruned periodically from GitHub Releases to avoid accidental downloads, while stable milestones and version history remain recorded in this file and in git tags.
 
+## v1.8.7 (2026-12-15)
+
+- **MC 26.3 Asset Format Compatibility (`src/mod_models/`, `src/vanilla_jar_models.rs`, `src/palette/`)**:
+  - **Object-Valued Texture Specs & Euler Element Rotations**: Added full support for MC 26.3+ `{"sprite": "...", "force_translucent": true}` texture descriptors across 163 vanilla models (`redstone_wire`, `glass`, `glass_pane`, and all 16 `*_stained_glass` / `*_stained_glass_pane` families) and `{"origin", "x", "y", "z"}` Euler element rotations (used by hanging sign chains), plus exact 32×32 HD sub-UV tile cropping for signs & hanging sign chains.
+  - **Beds & Signs Across MC 1.20.1–26.3**: Automatically uses official compiled `client.jar` JSON block models for `*_bed`, `*_sign`, and `*_hanging_sign` when present (MC 26.3+, closing hollow inner seams on isolated Debug World bed halves), while also fixing MC 1.20.1–1.21.11 `entity/bed/*.png` upright side/end orientation (putting oak wooden frame on bottom instead of top), east/west pillow alignment, and clean-room procedural bed fallback.
+- **Single & Double Chest Rendering Fix (`src/vanilla_jar_models.rs`, `src/palette/vanilla_models_extra.rs`, `src/base_atlas.rs`)**:
+  - Extracted the bright outer lid top (`top_box2`) instead of the dark inner lid underside (`top_box1`), fixed swapped `type=left` / `type=right` connection directions (`+X` / `-X` for `facing=north`), switched double chests to `normal_left.png` / `normal_right.png` (plus trapped & copper variants) with open seamless edges and 1×4 half-latches, and omitted internal connecting seam faces so paired double chests merge seamlessly and isolated Debug World halves no longer look like diagonal corner-latched chests.
+  - Bumped `ATLAS_EXTRACTOR_VERSION` to `v6` and `VANILLA_MODELS_SCHEMA_VERSION` to `2` (`.vanilla_models_v2.json`) for automatic local cache refresh.
+- **Studio UI Cleanup (`web/`, `src/server/`)**:
+  - Removed the unused Studio Task Wizard (`任务向导`) button, modal, progress pill, `web/ts/task_wizard.ts` / `web/js/task_wizard.js`, and `/api/wizard/*` HTTP routes (keeping `wizard_gen` solely for `ouranix connect --smoke`).
+
 ## v1.8.6 (2026-12-15)
 
 - **Clean-Room Runtime Vanilla `client.jar` Model & Entity Asset Compilation (`src/vanilla_jar_models.rs`, `src/palette/vanilla_models_extra.rs`, `src/base_atlas.rs`, `src/mods/`, `src/palette/`, `src/mod_models/`)**:
