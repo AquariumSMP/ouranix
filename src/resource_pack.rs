@@ -370,15 +370,85 @@ fn face_texture_candidates(block: &str) -> (Vec<String>, Vec<String>, Vec<String
             side.push("bookshelf".into());
             bot.push("oak_planks".into());
         }
-        "smooth_sandstone" => {
+        "smooth_sandstone" | "smooth_sandstone_slab" | "smooth_sandstone_stairs" => {
             top.push("sandstone_top".into());
             side.push("sandstone_top".into());
             bot.push("sandstone_top".into());
         }
-        "smooth_red_sandstone" => {
+        "smooth_red_sandstone" | "smooth_red_sandstone_slab" | "smooth_red_sandstone_stairs" => {
             top.push("red_sandstone_top".into());
             side.push("red_sandstone_top".into());
             bot.push("red_sandstone_top".into());
+        }
+        "cut_sandstone" | "cut_sandstone_slab" => {
+            top.push("sandstone_top".into());
+            side.push("cut_sandstone".into());
+            bot.push("sandstone_top".into());
+        }
+        "chiseled_sandstone" => {
+            top.push("sandstone_top".into());
+            side.push("chiseled_sandstone".into());
+            bot.push("sandstone_top".into());
+        }
+        "cut_red_sandstone" | "cut_red_sandstone_slab" => {
+            top.push("red_sandstone_top".into());
+            side.push("cut_red_sandstone".into());
+            bot.push("red_sandstone_top".into());
+        }
+        "chiseled_red_sandstone" => {
+            top.push("red_sandstone_top".into());
+            side.push("chiseled_red_sandstone".into());
+            bot.push("red_sandstone_top".into());
+        }
+        "cauldron" | "water_cauldron" | "lava_cauldron" | "powder_snow_cauldron" => {
+            top.push("cauldron_top".into());
+            side.push("cauldron_side".into());
+            bot.push("cauldron_bottom".into());
+        }
+        "farmland" => {
+            top.push("farmland".into());
+            side.push("dirt".into());
+            bot.push("dirt".into());
+        }
+        "wheat" => {
+            top.push("wheat_stage7".into());
+            side.push("wheat_stage7".into());
+            bot.push("wheat_stage7".into());
+        }
+        "carrots" => {
+            top.push("carrots_stage3".into());
+            side.push("carrots_stage3".into());
+            bot.push("carrots_stage3".into());
+        }
+        "potatoes" => {
+            top.push("potatoes_stage3".into());
+            side.push("potatoes_stage3".into());
+            bot.push("potatoes_stage3".into());
+        }
+        "beetroots" => {
+            top.push("beetroots_stage3".into());
+            side.push("beetroots_stage3".into());
+            bot.push("beetroots_stage3".into());
+        }
+        "nether_wart" => {
+            top.push("nether_wart_stage2".into());
+            side.push("nether_wart_stage2".into());
+            bot.push("nether_wart_stage2".into());
+        }
+        "crimson_nylium" | "warped_nylium" => {
+            top.push(block.into());
+            side.push(format!("{}_side", block));
+            bot.push("netherrack".into());
+        }
+        "blackstone" | "blackstone_slab" | "blackstone_stairs" => {
+            top.push("blackstone_top".into());
+            side.push("blackstone".into());
+            bot.push("blackstone_top".into());
+        }
+        "chiseled_tuff" | "chiseled_tuff_bricks" | "creaking_heart" | "purpur_pillar" => {
+            top.push(format!("{}_top", block));
+            side.push(block.into());
+            bot.push(format!("{}_top", block));
         }
         "smooth_quartz" => {
             top.push("quartz_block_bottom".into());
@@ -1256,6 +1326,68 @@ pub fn canonical_block_face_stems(raw_block: &str) -> (String, String, String) {
             "red_sandstone_top".into(),
             "red_sandstone_top".into(),
         ),
+        "cut_sandstone" => (
+            "sandstone_top".into(),
+            "cut_sandstone".into(),
+            "sandstone_top".into(),
+        ),
+        "chiseled_sandstone" => (
+            "sandstone_top".into(),
+            "chiseled_sandstone".into(),
+            "sandstone_top".into(),
+        ),
+        "cut_red_sandstone" => (
+            "red_sandstone_top".into(),
+            "cut_red_sandstone".into(),
+            "red_sandstone_top".into(),
+        ),
+        "chiseled_red_sandstone" => (
+            "red_sandstone_top".into(),
+            "chiseled_red_sandstone".into(),
+            "red_sandstone_top".into(),
+        ),
+        "cauldron" | "water_cauldron" | "lava_cauldron" | "powder_snow_cauldron" => (
+            "cauldron_top".into(),
+            "cauldron_side".into(),
+            "cauldron_bottom".into(),
+        ),
+        "farmland" => ("farmland".into(), "dirt".into(), "dirt".into()),
+        "wheat" => (
+            "wheat_stage7".into(),
+            "wheat_stage7".into(),
+            "wheat_stage7".into(),
+        ),
+        "carrots" => (
+            "carrots_stage3".into(),
+            "carrots_stage3".into(),
+            "carrots_stage3".into(),
+        ),
+        "potatoes" => (
+            "potatoes_stage3".into(),
+            "potatoes_stage3".into(),
+            "potatoes_stage3".into(),
+        ),
+        "beetroots" => (
+            "beetroots_stage3".into(),
+            "beetroots_stage3".into(),
+            "beetroots_stage3".into(),
+        ),
+        "nether_wart" => (
+            "nether_wart_stage2".into(),
+            "nether_wart_stage2".into(),
+            "nether_wart_stage2".into(),
+        ),
+        "crimson_nylium" | "warped_nylium" => {
+            (b.clone(), format!("{}_side", b), "netherrack".into())
+        }
+        "blackstone" => (
+            "blackstone_top".into(),
+            "blackstone".into(),
+            "blackstone_top".into(),
+        ),
+        "chiseled_tuff" | "chiseled_tuff_bricks" | "creaking_heart" => {
+            (format!("{}_top", b), b.clone(), format!("{}_top", b))
+        }
         "smooth_quartz" => (
             "quartz_block_bottom".into(),
             "quartz_block_bottom".into(),

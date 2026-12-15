@@ -14,7 +14,7 @@ fn is_cam_voxel_clear(world: &World, x: i32, y: i32, z: i32) -> bool {
         vis.shape,
         BlockShape::Carpet
             | BlockShape::CrossPlant
-            | BlockShape::PressurePlate
+            | BlockShape::PressurePlate { .. }
             | BlockShape::Button { .. }
     )
 }

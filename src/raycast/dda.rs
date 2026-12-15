@@ -382,10 +382,10 @@ pub fn render_camera_rgba_cpu_only(
                             } else {
                                 let (cxn, cxp, czn, czp) = match vis.shape {
                                     BlockShape::WallPost | BlockShape::FencePost | BlockShape::PaneThin => (
-                                        shape_connects(vis.shape, world.palette.vis(world.get_id(ix - 1, iy, iz))),
-                                        shape_connects(vis.shape, world.palette.vis(world.get_id(ix + 1, iy, iz))),
-                                        shape_connects(vis.shape, world.palette.vis(world.get_id(ix, iy, iz - 1))),
-                                        shape_connects(vis.shape, world.palette.vis(world.get_id(ix, iy, iz + 1))),
+                                        shape_connects_dir(vis.shape, &vis.base_name, world.palette.vis(world.get_id(ix - 1, iy, iz)), -1, 0),
+                                        shape_connects_dir(vis.shape, &vis.base_name, world.palette.vis(world.get_id(ix + 1, iy, iz)), 1, 0),
+                                        shape_connects_dir(vis.shape, &vis.base_name, world.palette.vis(world.get_id(ix, iy, iz - 1)), 0, -1),
+                                        shape_connects_dir(vis.shape, &vis.base_name, world.palette.vis(world.get_id(ix, iy, iz + 1)), 0, 1),
                                     ),
                                     _ => (false, false, false, false),
                                 };

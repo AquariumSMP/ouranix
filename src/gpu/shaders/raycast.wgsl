@@ -321,7 +321,7 @@ fn intersect_box(lo: vec3<f32>, rd: vec3<f32>, b0: vec3<f32>, b1: vec3<f32>, tmi
     return SubHit(true, max(box_en, tmin_in), h_ax, h_sg);
 }
 
-fn shape_connects_gpu(my_sh: u32, wx: i32, wy: i32, wz: i32) -> bool {
+fn shape_connects_gpu(my_sh: u32, my_is_nether: bool, wx: i32, wy: i32, wz: i32, dir_along_x: bool) -> bool {
     if (wy > i32(U.bmax.w)) { return false; }
     let nid = get_block_id(wx, wy, wz);
     if (nid == 0u) { return false; }
@@ -329,11 +329,15 @@ fn shape_connects_gpu(my_sh: u32, wx: i32, wy: i32, wz: i32) -> bool {
     if ((nv.flags & 4u) != 0u) { return false; } // water
     let n_full = (nv.flags & 8u) != 0u;
     let n_sh = (nv.tile_b_shape >> 16u) & 255u;
+    let n_facing = (nv.tile_b_shape >> 24u) & 3u;
+    let gate_aligned = (n_sh == 20u) && (((n_facing == 0u || n_facing == 1u) && dir_along_x) || ((n_facing == 2u || n_facing == 3u) && !dir_along_x));
     if (my_sh == 4u) { // WallPost
-        return n_full || n_sh == 4u || n_sh == 5u || n_sh == 6u || n_sh == 20u;
+        return n_full || n_sh == 4u || n_sh == 5u || n_sh == 6u || gate_aligned;
     }
     if (my_sh == 5u) { // FencePost
-        return n_full || n_sh == 5u || n_sh == 4u || n_sh == 20u;
+        if ((nv.flags & 1024u) != 0u) { return false; } // leaves/pumpkin/melon/barrier
+        if (n_sh == 5u && (my_is_nether != ((nv.flags & 512u) != 0u))) { return false; } // nether brick fence isolation
+        return n_full || n_sh == 5u || n_sh == 4u || gate_aligned;
     }
     if (my_sh == 6u) { // PaneThin (glass panes, iron/copper bars)
         return n_full || n_sh == 6u || n_sh == 4u || (((nv.flags & 1u) != 0u) && n_sh == 0u);
@@ -406,10 +410,10 @@ fn test_subblock(shape_bits: u32, ix: i32, iy: i32, iz: i32, lo: vec3<f32>, rd: 
         return best;
     }
     if (sh == 4u) { // WallPost (authentic 4-way horizontal + tall vertical stacking connections!)
-        let cxn = shape_connects_gpu(4u, ix - 1, iy, iz);
-        let cxp = shape_connects_gpu(4u, ix + 1, iy, iz);
-        let czn = shape_connects_gpu(4u, ix, iy, iz - 1);
-        let czp = shape_connects_gpu(4u, ix, iy, iz + 1);
+        let cxn = shape_connects_gpu(4u, false, ix - 1, iy, iz, true);
+        let cxp = shape_connects_gpu(4u, false, ix + 1, iy, iz, true);
+        let czn = shape_connects_gpu(4u, false, ix, iy, iz - 1, false);
+        let czp = shape_connects_gpu(4u, false, ix, iy, iz + 1, false);
         let wy1 = select(0.875, 1.0, wall_tall_above_gpu(ix, iy + 1, iz));
         if (cxn && cxp && !czn && !czp) {
             return intersect_box(lo, rd, vec3<f32>(0.0, 0.0, 0.3125), vec3<f32>(1.0, wy1, 0.6875), tmin_b, tmax_b);
@@ -437,10 +441,11 @@ fn test_subblock(shape_bits: u32, ix: i32, iy: i32, iz: i32, lo: vec3<f32>, rd: 
         return best;
     }
     if (sh == 5u) { // FencePost (center post + authentic upper & lower horizontal rails!)
-        let cxn = shape_connects_gpu(5u, ix - 1, iy, iz);
-        let cxp = shape_connects_gpu(5u, ix + 1, iy, iz);
-        let czn = shape_connects_gpu(5u, ix, iy, iz - 1);
-        let czp = shape_connects_gpu(5u, ix, iy, iz + 1);
+        let my_nf = (palette[get_block_id(ix, iy, iz)].flags & 512u) != 0u;
+        let cxn = shape_connects_gpu(5u, my_nf, ix - 1, iy, iz, true);
+        let cxp = shape_connects_gpu(5u, my_nf, ix + 1, iy, iz, true);
+        let czn = shape_connects_gpu(5u, my_nf, ix, iy, iz - 1, false);
+        let czp = shape_connects_gpu(5u, my_nf, ix, iy, iz + 1, false);
         var best = intersect_box(lo, rd, vec3<f32>(0.375, 0.0, 0.375), vec3<f32>(0.625, 1.0, 0.625), tmin_b, tmax_b);
         if (cxn) {
             let h1 = intersect_box(lo, rd, vec3<f32>(0.0, 0.375, 0.4375), vec3<f32>(0.375, 0.5625, 0.5625), tmin_b, tmax_b);
@@ -469,10 +474,10 @@ fn test_subblock(shape_bits: u32, ix: i32, iy: i32, iz: i32, lo: vec3<f32>, rd: 
         return best;
     }
     if (sh == 6u) { // PaneThin (glass panes, iron bars, copper bars — full 4-way connected sheets!)
-        let cxn = shape_connects_gpu(6u, ix - 1, iy, iz);
-        let cxp = shape_connects_gpu(6u, ix + 1, iy, iz);
-        let czn = shape_connects_gpu(6u, ix, iy, iz - 1);
-        let czp = shape_connects_gpu(6u, ix, iy, iz + 1);
+        let cxn = shape_connects_gpu(6u, false, ix - 1, iy, iz, true);
+        let cxp = shape_connects_gpu(6u, false, ix + 1, iy, iz, true);
+        let czn = shape_connects_gpu(6u, false, ix, iy, iz - 1, false);
+        let czp = shape_connects_gpu(6u, false, ix, iy, iz + 1, false);
         var best = intersect_box(lo, rd, vec3<f32>(0.4375, 0.0, 0.4375), vec3<f32>(0.5625, 1.0, 0.5625), tmin_b, tmax_b);
         if (cxn) {
             let h = intersect_box(lo, rd, vec3<f32>(0.0, 0.0, 0.4375), vec3<f32>(0.4375, 1.0, 0.5625), tmin_b, tmax_b);
@@ -540,8 +545,10 @@ fn test_subblock(shape_bits: u32, ix: i32, iy: i32, iz: i32, lo: vec3<f32>, rd: 
     if (sh == 17u) { // Bed
         return intersect_box(lo, rd, vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 0.5625, 1.0), tmin_b, tmax_b);
     }
-    if (sh == 19u) { // PressurePlate
-        return intersect_box(lo, rd, vec3<f32>(0.06, 0.0, 0.06), vec3<f32>(0.94, 0.125, 0.94), tmin_b, tmax_b);
+    if (sh == 19u) { // PressurePlate (1px = 0.0625 unpressed, 0.5px = 0.03125 pressed)
+        let pp_pow = ((shape_bits >> 12u) & 1u) != 0u;
+        let pp_h = select(0.0625, 0.03125, pp_pow);
+        return intersect_box(lo, rd, vec3<f32>(0.0625, 0.0, 0.0625), vec3<f32>(0.9375, pp_h, 0.9375), tmin_b, tmax_b);
     }
     if (sh == 33u) { // Button (6x2x4 unpowered / 6x1x4 powered, floor/wall/ceiling!)
         let bface = (shape_bits >> 10u) & 3u;

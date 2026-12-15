@@ -29,9 +29,9 @@
 
 前往 [GitHub Releases (Latest)](https://github.com/ChthollySeniorious1105/ouranix/releases/latest) 下载便携包（无需 Node.js / Python）：
 
-- **Windows x64**：解压 `Ouranix-v1.8.4-win64.zip`，直接双击 **`ouranix.exe`**（或在 PowerShell 运行 `.\ouranix.exe`）。
-- **Linux x64**：解压 `Ouranix-v1.8.4-linux-x64.tar.gz`，运行 **`./ouranix`**。
-- **macOS Universal**：解压 `Ouranix-v1.8.4-macos-universal.zip`，直接双击 **`ouranix`** 或运行 **`./ouranix`**（若触发 Gatekeeper 先执行 `xattr -dr com.apple.quarantine . && chmod +x ouranix`）。
+- **Windows x64**：解压 `Ouranix-v1.8.5-win64.zip`，直接双击 **`ouranix.exe`**（或在 PowerShell 运行 `.\ouranix.exe`）。
+- **Linux x64**：解压 `Ouranix-v1.8.5-linux-x64.tar.gz`，运行 **`./ouranix`**。
+- **macOS Universal**：解压 `Ouranix-v1.8.5-macos-universal.zip`，直接双击 **`ouranix`** 或运行 **`./ouranix`**（若触发 Gatekeeper 先执行 `xattr -dr com.apple.quarantine . && chmod +x ouranix`）。
 
 直接运行 `ouranix`（不带子命令）即默认启动 HTTP `:7860`（`progressive` MCP）+ Pure-TCP `:7861` 并自动打开 Studio 视口；无头环境传 `--no-browser` 或设 `OURANIX_NO_BROWSER=1`，`OURANIX_PORT` / `OURANIX_TCP_PORT` / `--port` / `--no-gpu` 也可直接传入（无需额外写 `serve`）。
 
@@ -90,8 +90,8 @@ cargo clippy --locked --all-targets -- -D warnings
 python bench/test_verify.py -v
 python bench/test_eval_agents.py -v
 python scripts/check_docs_sync.py
-python scripts/build_skills.py --dist release --version 1.8.4
-python scripts/package_release.py --version 1.8.4
+python scripts/build_skills.py --dist release --version 1.8.5
+python scripts/package_release.py --version 1.8.5
 python scripts/test_packaging.py -v
 ```
 

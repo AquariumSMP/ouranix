@@ -84,7 +84,7 @@ pub fn biome_tint_code(biome_name: &str, tint_kind: u8) -> u8 {
     }
 }
 
-/// Build up to 6 local [x0, y0, z0, x1, y1, z1] sub-boxes in [0..1]^3 for non-full-cube blocks (ZERO heap alloc!).
+/// Build up to 10 local [x0, y0, z0, x1, y1, z1] sub-boxes in [0..1]^3 for non-full-cube blocks (ZERO heap alloc!).
 #[inline]
 pub fn build_sub_boxes(
     shape: BlockShape,
@@ -92,11 +92,12 @@ pub fn build_sub_boxes(
     conn_xp: bool,
     conn_zn: bool,
     conn_zp: bool,
-) -> ([[f32; 6]; 6], usize) {
+) -> ([[f32; 6]; 10], usize) {
     build_sub_boxes_ex(shape, conn_xn, conn_xp, conn_zn, conn_zp, false)
 }
 
-/// Extended sub-box builder supporting authentic Minecraft `tall` vertical stacking on `WallPost`.
+/// Extended sub-box builder supporting authentic Minecraft `tall` vertical stacking on `WallPost`
+/// and 2-rail 4-way `FencePost` (up to 9 boxes).
 #[inline]
 pub fn build_sub_boxes_ex(
     shape: BlockShape,
@@ -105,8 +106,8 @@ pub fn build_sub_boxes_ex(
     conn_zn: bool,
     conn_zp: bool,
     wall_tall: bool,
-) -> ([[f32; 6]; 6], usize) {
-    let mut out = [[0.0f32; 6]; 6];
+) -> ([[f32; 6]; 10], usize) {
+    let mut out = [[0.0f32; 6]; 10];
     let mut n = 0usize;
     match shape {
         BlockShape::FullCube => {
@@ -221,42 +222,96 @@ pub fn build_sub_boxes_ex(
             }
         }
         BlockShape::FencePost => {
+            // Authentic Mojang `fence_post.json` + `fence_side.json`:
+            // 4x16x4 center post + TWO separate 3px-tall horizontal bars per connected side (y=6..9 and y=12..15)!
             out[n] = [0.375, 0.0, 0.375, 0.625, 1.0, 0.625];
             n += 1;
             if conn_xn {
-                out[n] = [0.0, 0.50, 0.4375, 0.375, 0.875, 0.5625];
+                out[n] = [0.0, 0.375, 0.4375, 0.375, 0.5625, 0.5625];
+                n += 1;
+                out[n] = [0.0, 0.75, 0.4375, 0.375, 0.9375, 0.5625];
                 n += 1;
             }
             if conn_xp {
-                out[n] = [0.625, 0.50, 0.4375, 1.0, 0.875, 0.5625];
+                out[n] = [0.625, 0.375, 0.4375, 1.0, 0.5625, 0.5625];
+                n += 1;
+                out[n] = [0.625, 0.75, 0.4375, 1.0, 0.9375, 0.5625];
                 n += 1;
             }
             if conn_zn {
-                out[n] = [0.4375, 0.50, 0.0, 0.5625, 0.875, 0.375];
+                out[n] = [0.4375, 0.375, 0.0, 0.5625, 0.5625, 0.375];
+                n += 1;
+                out[n] = [0.4375, 0.75, 0.0, 0.5625, 0.9375, 0.375];
                 n += 1;
             }
             if conn_zp {
-                out[n] = [0.4375, 0.50, 0.625, 0.5625, 0.875, 1.0];
+                out[n] = [0.4375, 0.375, 0.625, 0.5625, 0.5625, 1.0];
+                n += 1;
+                out[n] = [0.4375, 0.75, 0.625, 0.5625, 0.9375, 1.0];
                 n += 1;
             }
         }
         BlockShape::FenceGate { facing, open } => {
+            // Authentic Mojang `template_fence_gate[_open].json` fallback boxes (vanilla gates also have exact baked UVs):
+            // 2 outer posts [0..2] & [14..16] (y=5..16) + 2 inner door stiles + 4 upper/lower rails!
             let along_x = facing == 0 || facing == 1;
             if along_x {
                 out[0] = [0.0, 0.3125, 0.4375, 0.125, 1.0, 0.5625];
                 out[1] = [0.875, 0.3125, 0.4375, 1.0, 1.0, 0.5625];
-                n = 2;
                 if !open {
-                    out[2] = [0.125, 0.375, 0.4375, 0.875, 0.9375, 0.5625];
-                    n = 3;
+                    out[2] = [0.375, 0.375, 0.4375, 0.625, 0.9375, 0.5625];
+                    out[3] = [0.125, 0.375, 0.4375, 0.375, 0.5625, 0.5625];
+                    out[4] = [0.125, 0.75, 0.4375, 0.375, 0.9375, 0.5625];
+                    out[5] = [0.625, 0.375, 0.4375, 0.875, 0.5625, 0.5625];
+                    out[6] = [0.625, 0.75, 0.4375, 0.875, 0.9375, 0.5625];
+                    n = 7;
+                } else if facing == 1 {
+                    // facing=south (+Z): doors swing toward +Z (z=9..15)
+                    out[2] = [0.0, 0.375, 0.8125, 0.125, 0.9375, 0.9375];
+                    out[3] = [0.875, 0.375, 0.8125, 1.0, 0.9375, 0.9375];
+                    out[4] = [0.0, 0.375, 0.5625, 0.125, 0.5625, 0.8125];
+                    out[5] = [0.0, 0.75, 0.5625, 0.125, 0.9375, 0.8125];
+                    out[6] = [0.875, 0.375, 0.5625, 1.0, 0.5625, 0.8125];
+                    out[7] = [0.875, 0.75, 0.5625, 1.0, 0.9375, 0.8125];
+                    n = 8;
+                } else {
+                    // facing=north (-Z): doors swing toward -Z (z=1..7)
+                    out[2] = [0.0, 0.375, 0.0625, 0.125, 0.9375, 0.1875];
+                    out[3] = [0.875, 0.375, 0.0625, 1.0, 0.9375, 0.1875];
+                    out[4] = [0.0, 0.375, 0.1875, 0.125, 0.5625, 0.4375];
+                    out[5] = [0.0, 0.75, 0.1875, 0.125, 0.9375, 0.4375];
+                    out[6] = [0.875, 0.375, 0.1875, 1.0, 0.5625, 0.4375];
+                    out[7] = [0.875, 0.75, 0.1875, 1.0, 0.9375, 0.4375];
+                    n = 8;
                 }
             } else {
                 out[0] = [0.4375, 0.3125, 0.0, 0.5625, 1.0, 0.125];
                 out[1] = [0.4375, 0.3125, 0.875, 0.5625, 1.0, 1.0];
-                n = 2;
                 if !open {
-                    out[2] = [0.4375, 0.375, 0.125, 0.5625, 0.9375, 0.875];
-                    n = 3;
+                    out[2] = [0.4375, 0.375, 0.375, 0.5625, 0.9375, 0.625];
+                    out[3] = [0.4375, 0.375, 0.125, 0.5625, 0.5625, 0.375];
+                    out[4] = [0.4375, 0.75, 0.125, 0.5625, 0.9375, 0.375];
+                    out[5] = [0.4375, 0.375, 0.625, 0.5625, 0.5625, 0.875];
+                    out[6] = [0.4375, 0.75, 0.625, 0.5625, 0.9375, 0.875];
+                    n = 7;
+                } else if facing == 3 {
+                    // facing=east (+X): doors swing toward +X (x=9..15)
+                    out[2] = [0.8125, 0.375, 0.0, 0.9375, 0.9375, 0.125];
+                    out[3] = [0.8125, 0.375, 0.875, 0.9375, 0.9375, 1.0];
+                    out[4] = [0.5625, 0.375, 0.0, 0.8125, 0.5625, 0.125];
+                    out[5] = [0.5625, 0.75, 0.0, 0.8125, 0.9375, 0.125];
+                    out[6] = [0.5625, 0.375, 0.875, 0.8125, 0.5625, 1.0];
+                    out[7] = [0.5625, 0.75, 0.875, 0.8125, 0.9375, 1.0];
+                    n = 8;
+                } else {
+                    // facing=west (-X): doors swing toward -X (x=1..7)
+                    out[2] = [0.0625, 0.375, 0.0, 0.1875, 0.9375, 0.125];
+                    out[3] = [0.0625, 0.375, 0.875, 0.1875, 0.9375, 1.0];
+                    out[4] = [0.1875, 0.375, 0.0, 0.4375, 0.5625, 0.125];
+                    out[5] = [0.1875, 0.75, 0.0, 0.4375, 0.9375, 0.125];
+                    out[6] = [0.1875, 0.375, 0.875, 0.4375, 0.5625, 1.0];
+                    out[7] = [0.1875, 0.75, 0.875, 0.4375, 0.9375, 1.0];
+                    n = 8;
                 }
             }
         }
@@ -350,8 +405,10 @@ pub fn build_sub_boxes_ex(
             };
             n = 1;
         }
-        BlockShape::PressurePlate => {
-            out[0] = [0.0625, 0.0, 0.0625, 0.9375, 0.125, 0.9375];
+        BlockShape::PressurePlate { powered } => {
+            // Exact Mojang `pressure_plate_up.json` (1px = 0.0625) & `pressure_plate_down.json` (0.5px = 0.03125)!
+            let h = if powered { 0.03125 } else { 0.0625 };
+            out[0] = [0.0625, 0.0, 0.0625, 0.9375, h, 0.9375];
             n = 1;
         }
         BlockShape::Button {

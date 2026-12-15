@@ -17,6 +17,10 @@ pub(super) struct VanillaModelTiles {
     pub(super) dirt_tile: u16,
     pub(super) oak_planks_tile: u16,
     pub(super) lectern_sides_tile: u16,
+    pub(super) cauldron_inner_tile: u16,
+    pub(super) cauldron_content_tile: Option<(u16, bool)>,
+    pub(super) brewing_stand_base_tile: u16,
+    pub(super) pumpkin_side_tile: u16,
     pub(super) potted_plant_tile: Option<(u16, bool)>,
 }
 
@@ -37,6 +41,10 @@ pub(super) fn build_vanilla_baked_model(
         dirt_tile,
         oak_planks_tile,
         lectern_sides_tile,
+        cauldron_inner_tile,
+        cauldron_content_tile,
+        brewing_stand_base_tile,
+        pumpkin_side_tile,
         potted_plant_tile,
     } = tiles;
     use crate::mod_models::{
@@ -135,14 +143,61 @@ pub(super) fn build_vanilla_baked_model(
         let (s, c) = deg.to_radians().sin_cos();
         [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
     };
-    let apply_center_rot = |mut b: BakedBox, r: [[f32; 3]; 3]| -> BakedBox {
-        let pivot = [0.5, 0.5, 0.5];
-        let rp = mat3_vec(r, pivot);
-        b.has_rot = true;
-        b.rot = r;
-        b.trans = [pivot[0] - rp[0], pivot[1] - rp[1], pivot[2] - rp[2]];
+    let rotate_cull = |cf: u8, r: [[f32; 3]; 3]| -> u8 {
+        if cf >= 6 {
+            return 255;
+        }
+        let n0 = match cf as usize {
+            FACE_UP => [0.0, 1.0, 0.0],
+            FACE_DOWN => [0.0, -1.0, 0.0],
+            FACE_EAST => [1.0, 0.0, 0.0],
+            FACE_WEST => [-1.0, 0.0, 0.0],
+            FACE_SOUTH => [0.0, 0.0, 1.0],
+            _ => [0.0, 0.0, -1.0],
+        };
+        let n = mat3_vec(r, n0);
+        if n[1] > 0.99 {
+            FACE_UP as u8
+        } else if n[1] < -0.99 {
+            FACE_DOWN as u8
+        } else if n[0] > 0.99 {
+            FACE_EAST as u8
+        } else if n[0] < -0.99 {
+            FACE_WEST as u8
+        } else if n[2] > 0.99 {
+            FACE_SOUTH as u8
+        } else if n[2] < -0.99 {
+            FACE_NORTH as u8
+        } else {
+            255
+        }
+    };
+    let apply_pivot_rot = |mut b: BakedBox, pivot_px: [f32; 3], r: [[f32; 3]; 3]| -> BakedBox {
+        let pivot = [pivot_px[0] * S, pivot_px[1] * S, pivot_px[2] * S];
+        if !b.has_rot {
+            let rp = mat3_vec(r, pivot);
+            b.has_rot = true;
+            b.rot = r;
+            b.trans = [pivot[0] - rp[0], pivot[1] - rp[1], pivot[2] - rp[2]];
+        } else {
+            let dt = [
+                b.trans[0] - pivot[0],
+                b.trans[1] - pivot[1],
+                b.trans[2] - pivot[2],
+            ];
+            let rdt = mat3_vec(r, dt);
+            b.rot = mat3_mul(r, b.rot);
+            b.trans = [rdt[0] + pivot[0], rdt[1] + pivot[1], rdt[2] + pivot[2]];
+        }
+        for f in &mut b.faces {
+            if f.present && f.cullface < 6 {
+                f.cullface = rotate_cull(f.cullface, r);
+            }
+        }
         b
     };
+    let apply_center_rot =
+        |b: BakedBox, r: [[f32; 3]; 3]| -> BakedBox { apply_pivot_rot(b, [8.0, 8.0, 8.0], r) };
     // Double-sided thin vertical plane strip centered at Z=8, rotated by `r` around block center (0.5, 0.5, 0.5)!
     let mk_chain_plane = |y0_px: f32, y1_px: f32, uv: [f32; 4], r: [[f32; 3]; 3]| -> BakedBox {
         let mut faces = [BakedFace::default(); 6];
@@ -710,7 +765,535 @@ pub(super) fn build_vanilla_baked_model(
                 is_opaque_full_cube: false,
             }))
         }
+        BlockShape::FenceGate { facing, open } => {
+            // Exact Mojang 8-element `template_fence_gate[_wall][_open].json` (honors facing, open, in_wall!)
+            let in_wall = matches!(extract_prop(full_spec, "in_wall"), Some("true"));
+            let dy = if in_wall { -3.0f32 } else { 0.0f32 };
+            let mk_fg_box = |bmin: [f32; 3],
+                             bmax: [f32; 3],
+                             down_uv: [f32; 4],
+                             up_uv: [f32; 4],
+                             n_uv: Option<[f32; 4]>,
+                             s_uv: Option<[f32; 4]>,
+                             w_uv: Option<([f32; 4], u8)>,
+                             e_uv: Option<([f32; 4], u8)>|
+             -> BakedBox {
+                let mut faces = [BakedFace::default(); 6];
+                faces[FACE_DOWN] = mk_face(down_uv);
+                faces[FACE_UP] = mk_face(up_uv);
+                if let Some(uv) = n_uv {
+                    faces[FACE_NORTH] = mk_face(uv);
+                }
+                if let Some(uv) = s_uv {
+                    faces[FACE_SOUTH] = mk_face(uv);
+                }
+                if let Some((uv, cf)) = w_uv {
+                    let mut f = mk_face(uv);
+                    f.cullface = cf;
+                    faces[FACE_WEST] = f;
+                }
+                if let Some((uv, cf)) = e_uv {
+                    let mut f = mk_face(uv);
+                    f.cullface = cf;
+                    faces[FACE_EAST] = f;
+                }
+                BakedBox {
+                    bmin: [bmin[0] * S, bmin[1] * S, bmin[2] * S],
+                    bmax: [bmax[0] * S, bmax[1] * S, bmax[2] * S],
+                    has_rot: false,
+                    rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                    trans: [0.0, 0.0, 0.0],
+                    faces,
+                }
+            };
+            let mut boxes = Vec::with_capacity(8);
+            // Left & right outer posts ([0..2] & [14..16], y=5..16 + dy, z=7..9)
+            boxes.push(mk_fg_box(
+                [0.0, 5.0 + dy, 7.0],
+                [2.0, 16.0 + dy, 9.0],
+                [0.0, 7.0, 2.0, 9.0],
+                [0.0, 7.0, 2.0, 9.0],
+                Some([0.0, 0.0, 2.0, 11.0]),
+                Some([0.0, 0.0, 2.0, 11.0]),
+                Some(([7.0, 0.0, 9.0, 11.0], FACE_WEST as u8)),
+                Some(([7.0, 0.0, 9.0, 11.0], 255)),
+            ));
+            boxes.push(mk_fg_box(
+                [14.0, 5.0 + dy, 7.0],
+                [16.0, 16.0 + dy, 9.0],
+                [14.0, 7.0, 16.0, 9.0],
+                [14.0, 7.0, 16.0, 9.0],
+                Some([14.0, 0.0, 16.0, 11.0]),
+                Some([14.0, 0.0, 16.0, 11.0]),
+                Some(([7.0, 0.0, 9.0, 11.0], 255)),
+                Some(([7.0, 0.0, 9.0, 11.0], FACE_EAST as u8)),
+            ));
+            if !open {
+                // Closed double-door leaves: 2 inner vertical stiles + 4 horizontal rails (leaving 2 open windows!)
+                boxes.push(mk_fg_box(
+                    [6.0, 6.0 + dy, 7.0],
+                    [8.0, 15.0 + dy, 9.0],
+                    [6.0, 7.0, 8.0, 9.0],
+                    [6.0, 7.0, 8.0, 9.0],
+                    Some([6.0, 1.0, 8.0, 10.0]),
+                    Some([6.0, 1.0, 8.0, 10.0]),
+                    Some(([7.0, 1.0, 9.0, 10.0], 255)),
+                    Some(([7.0, 1.0, 9.0, 10.0], 255)),
+                ));
+                boxes.push(mk_fg_box(
+                    [8.0, 6.0 + dy, 7.0],
+                    [10.0, 15.0 + dy, 9.0],
+                    [8.0, 7.0, 10.0, 9.0],
+                    [8.0, 7.0, 10.0, 9.0],
+                    Some([8.0, 1.0, 10.0, 10.0]),
+                    Some([8.0, 1.0, 10.0, 10.0]),
+                    Some(([7.0, 1.0, 9.0, 10.0], 255)),
+                    Some(([7.0, 1.0, 9.0, 10.0], 255)),
+                ));
+                for &(x0, x1) in &[(2.0f32, 6.0f32), (10.0f32, 14.0f32)] {
+                    boxes.push(mk_fg_box(
+                        [x0, 6.0 + dy, 7.0],
+                        [x1, 9.0 + dy, 9.0],
+                        [x0, 7.0, x1, 9.0],
+                        [x0, 7.0, x1, 9.0],
+                        Some([x0, 7.0, x1, 10.0]),
+                        Some([x0, 7.0, x1, 10.0]),
+                        None,
+                        None,
+                    ));
+                    boxes.push(mk_fg_box(
+                        [x0, 12.0 + dy, 7.0],
+                        [x1, 15.0 + dy, 9.0],
+                        [x0, 7.0, x1, 9.0],
+                        [x0, 7.0, x1, 9.0],
+                        Some([x0, 1.0, x1, 4.0]),
+                        Some([x0, 1.0, x1, 4.0]),
+                        None,
+                        None,
+                    ));
+                }
+            } else {
+                // Open double-door leaves swung 90° toward +Z (`facing=south` canonical): z=9..15!
+                for &(x0, x1) in &[(0.0f32, 2.0f32), (14.0f32, 16.0f32)] {
+                    boxes.push(mk_fg_box(
+                        [x0, 6.0 + dy, 13.0],
+                        [x1, 15.0 + dy, 15.0],
+                        [x0, 13.0, x1, 15.0],
+                        [x0, 13.0, x1, 15.0],
+                        Some([x0, 1.0, x1, 10.0]),
+                        Some([x0, 1.0, x1, 10.0]),
+                        Some(([13.0, 1.0, 15.0, 10.0], 255)),
+                        Some(([13.0, 1.0, 15.0, 10.0], 255)),
+                    ));
+                    boxes.push(mk_fg_box(
+                        [x0, 6.0 + dy, 9.0],
+                        [x1, 9.0 + dy, 13.0],
+                        [x0, 9.0, x1, 13.0],
+                        [x0, 9.0, x1, 13.0],
+                        None,
+                        None,
+                        Some(([13.0, 7.0, 15.0, 10.0], 255)),
+                        Some(([13.0, 7.0, 15.0, 10.0], 255)),
+                    ));
+                    boxes.push(mk_fg_box(
+                        [x0, 12.0 + dy, 9.0],
+                        [x1, 15.0 + dy, 13.0],
+                        [x0, 9.0, x1, 13.0],
+                        [x0, 9.0, x1, 13.0],
+                        None,
+                        None,
+                        Some(([13.0, 1.0, 15.0, 4.0], 255)),
+                        Some(([13.0, 1.0, 15.0, 4.0], 255)),
+                    ));
+                }
+            }
+            // Mojang blockstate: south=0°, west=90° CW, north=180°, east=270° CW
+            let y_cw: i32 = match facing {
+                1 => 0,   // south
+                2 => 90,  // west
+                0 => 180, // north
+                _ => 270, // east
+            };
+            if y_cw != 0 {
+                let r = rot_y(-(y_cw as f32));
+                boxes = boxes.into_iter().map(|b| apply_center_rot(b, r)).collect();
+            }
+            Some(Arc::new(BakedBlockModel {
+                boxes,
+                casts_shadow: true,
+                is_opaque_full_cube: false,
+            }))
+        }
+        BlockShape::Trapdoor { facing, top, open } => {
+            // Exact Mojang `template_orientable_trapdoor_{bottom,top,open}.json` & `template_trapdoor_{bottom,top,open}.json`!
+            let is_orientable = matches!(
+                base,
+                "spruce_trapdoor"
+                    | "birch_trapdoor"
+                    | "jungle_trapdoor"
+                    | "acacia_trapdoor"
+                    | "mangrove_trapdoor"
+                    | "cherry_trapdoor"
+                    | "bamboo_trapdoor"
+                    | "crimson_trapdoor"
+                    | "warped_trapdoor"
+                    | "pale_oak_trapdoor"
+            );
+            let mk_td_face = |uv: [f32; 4], uv_rot: u8, cull: u8| -> BakedFace {
+                let mut f = mk_face(uv);
+                f.uv_rot = uv_rot;
+                f.cullface = cull;
+                f
+            };
+            let mut faces = [BakedFace::default(); 6];
+            let (bmin, bmax, x_cw, y_cw) = if !open {
+                let (y0, y1, up_cf, dn_cf) = if top {
+                    (13.0f32, 16.0f32, FACE_UP as u8, 255u8)
+                } else {
+                    (0.0f32, 3.0f32, 255u8, FACE_DOWN as u8)
+                };
+                if is_orientable {
+                    faces[FACE_DOWN] = mk_td_face([0.0, 0.0, 16.0, 16.0], 0, dn_cf);
+                    faces[FACE_UP] = mk_td_face([0.0, 16.0, 16.0, 0.0], 0, up_cf);
+                    faces[FACE_NORTH] = mk_td_face([0.0, 0.0, 16.0, 3.0], 0, FACE_NORTH as u8);
+                    faces[FACE_SOUTH] = mk_td_face([0.0, 0.0, 16.0, 3.0], 0, FACE_SOUTH as u8);
+                    faces[FACE_WEST] = mk_td_face([0.0, 0.0, 16.0, 3.0], 0, FACE_WEST as u8);
+                    faces[FACE_EAST] = mk_td_face([0.0, 0.0, 16.0, 3.0], 0, FACE_EAST as u8);
+                    let yc = match facing {
+                        3 => 90,
+                        1 => 180,
+                        2 => 270,
+                        _ => 0,
+                    };
+                    ([0.0, y0, 0.0], [16.0, y1, 16.0], 0i32, yc)
+                } else {
+                    faces[FACE_DOWN] = mk_td_face([0.0, 0.0, 16.0, 16.0], 0, dn_cf);
+                    faces[FACE_UP] = mk_td_face([0.0, 0.0, 16.0, 16.0], 0, up_cf);
+                    faces[FACE_NORTH] = mk_td_face([0.0, 16.0, 16.0, 13.0], 0, FACE_NORTH as u8);
+                    faces[FACE_SOUTH] = mk_td_face([0.0, 16.0, 16.0, 13.0], 0, FACE_SOUTH as u8);
+                    faces[FACE_WEST] = mk_td_face([0.0, 16.0, 16.0, 13.0], 0, FACE_WEST as u8);
+                    faces[FACE_EAST] = mk_td_face([0.0, 16.0, 16.0, 13.0], 0, FACE_EAST as u8);
+                    ([0.0, y0, 0.0], [16.0, y1, 16.0], 0i32, 0i32)
+                }
+            } else if is_orientable {
+                faces[FACE_DOWN] = mk_td_face([0.0, 0.0, 16.0, 3.0], 0, FACE_DOWN as u8);
+                faces[FACE_UP] = mk_td_face([0.0, 3.0, 16.0, 0.0], 0, FACE_UP as u8);
+                faces[FACE_NORTH] = mk_td_face([0.0, 16.0, 16.0, 0.0], 0, 255);
+                faces[FACE_SOUTH] = mk_td_face([0.0, 16.0, 16.0, 0.0], 0, FACE_SOUTH as u8);
+                faces[FACE_WEST] = mk_td_face([0.0, 0.0, 16.0, 3.0], 1, FACE_WEST as u8);
+                faces[FACE_EAST] = mk_td_face([0.0, 3.0, 16.0, 0.0], 1, FACE_EAST as u8);
+                let (xc, yc) = if top {
+                    let y = match facing {
+                        3 => 270,
+                        1 => 0,
+                        2 => 90,
+                        _ => 180,
+                    };
+                    (180i32, y)
+                } else {
+                    let y = match facing {
+                        3 => 90,
+                        1 => 180,
+                        2 => 270,
+                        _ => 0,
+                    };
+                    (0i32, y)
+                };
+                ([0.0, 0.0, 13.0], [16.0, 16.0, 16.0], xc, yc)
+            } else {
+                faces[FACE_DOWN] = mk_td_face([0.0, 13.0, 16.0, 16.0], 0, FACE_DOWN as u8);
+                faces[FACE_UP] = mk_td_face([0.0, 16.0, 16.0, 13.0], 0, FACE_UP as u8);
+                faces[FACE_NORTH] = mk_td_face([0.0, 0.0, 16.0, 16.0], 0, 255);
+                faces[FACE_SOUTH] = mk_td_face([0.0, 0.0, 16.0, 16.0], 0, FACE_SOUTH as u8);
+                faces[FACE_WEST] = mk_td_face([16.0, 0.0, 13.0, 16.0], 0, FACE_WEST as u8);
+                faces[FACE_EAST] = mk_td_face([13.0, 0.0, 16.0, 16.0], 0, FACE_EAST as u8);
+                let yc = match facing {
+                    3 => 90,
+                    1 => 180,
+                    2 => 270,
+                    _ => 0,
+                };
+                ([0.0, 0.0, 13.0], [16.0, 16.0, 16.0], 0i32, yc)
+            };
+            let mut td_box = BakedBox {
+                bmin: [bmin[0] * S, bmin[1] * S, bmin[2] * S],
+                bmax: [bmax[0] * S, bmax[1] * S, bmax[2] * S],
+                has_rot: false,
+                rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                trans: [0.0, 0.0, 0.0],
+                faces,
+            };
+            if x_cw != 0 || y_cw != 0 {
+                let rx = if x_cw != 0 {
+                    rot_x(-(x_cw as f32))
+                } else {
+                    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+                };
+                let ry = if y_cw != 0 {
+                    rot_y(-(y_cw as f32))
+                } else {
+                    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+                };
+                td_box = apply_center_rot(td_box, mat3_mul(ry, rx));
+            }
+            Some(Arc::new(BakedBlockModel {
+                boxes: vec![td_box],
+                casts_shadow: true,
+                is_opaque_full_cube: false,
+            }))
+        }
+        BlockShape::Cauldron => {
+            // Exact Mojang 13-element `cauldron.json` + optional liquid plane (`water`/`lava`/`powder_snow` level 1..=3)!
+            let auto_uv = |fidx: usize, bmin: [f32; 3], bmax: [f32; 3]| -> [f32; 4] {
+                match fidx {
+                    FACE_UP => [bmin[0], bmin[2], bmax[0], bmax[2]],
+                    FACE_DOWN => [bmin[0], 16.0 - bmax[2], bmax[0], 16.0 - bmin[2]],
+                    FACE_NORTH => [
+                        16.0 - bmax[0],
+                        16.0 - bmax[1],
+                        16.0 - bmin[0],
+                        16.0 - bmin[1],
+                    ],
+                    FACE_SOUTH => [bmin[0], 16.0 - bmax[1], bmax[0], 16.0 - bmin[1]],
+                    FACE_WEST => [bmin[2], 16.0 - bmax[1], bmax[2], 16.0 - bmin[1]],
+                    _ => [
+                        16.0 - bmax[2],
+                        16.0 - bmax[1],
+                        16.0 - bmin[2],
+                        16.0 - bmin[1],
+                    ],
+                }
+            };
+            let mk_caul =
+                |bmin: [f32; 3], bmax: [f32; 3], fspecs: &[(usize, u16, u8)]| -> BakedBox {
+                    let mut faces = [BakedFace::default(); 6];
+                    for &(fidx, ftile, cf) in fspecs {
+                        let mut f = mk_face_tile(ftile, auto_uv(fidx, bmin, bmax));
+                        f.cullface = cf;
+                        faces[fidx] = f;
+                    }
+                    BakedBox {
+                        bmin: [bmin[0] * S, bmin[1] * S, bmin[2] * S],
+                        bmax: [bmax[0] * S, bmax[1] * S, bmax[2] * S],
+                        has_rot: false,
+                        rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                        trans: [0.0, 0.0, 0.0],
+                        faces,
+                    }
+                };
+            let mut boxes = Vec::with_capacity(14);
+            // 4 outer rim walls (y=3..16, 2px thick)
+            boxes.push(mk_caul(
+                [0.0, 3.0, 0.0],
+                [2.0, 16.0, 16.0],
+                &[
+                    (FACE_NORTH, tile, FACE_NORTH as u8),
+                    (FACE_EAST, tile, 255),
+                    (FACE_SOUTH, tile, FACE_SOUTH as u8),
+                    (FACE_WEST, tile, FACE_WEST as u8),
+                    (FACE_UP, top_tile, FACE_UP as u8),
+                    (FACE_DOWN, cauldron_inner_tile, 255),
+                ],
+            ));
+            boxes.push(mk_caul(
+                [14.0, 3.0, 0.0],
+                [16.0, 16.0, 16.0],
+                &[
+                    (FACE_NORTH, tile, FACE_NORTH as u8),
+                    (FACE_EAST, tile, FACE_EAST as u8),
+                    (FACE_SOUTH, tile, FACE_SOUTH as u8),
+                    (FACE_WEST, tile, 255),
+                    (FACE_UP, top_tile, FACE_UP as u8),
+                    (FACE_DOWN, cauldron_inner_tile, 255),
+                ],
+            ));
+            boxes.push(mk_caul(
+                [2.0, 3.0, 0.0],
+                [14.0, 16.0, 2.0],
+                &[
+                    (FACE_NORTH, tile, FACE_NORTH as u8),
+                    (FACE_SOUTH, tile, 255),
+                    (FACE_UP, top_tile, FACE_UP as u8),
+                    (FACE_DOWN, cauldron_inner_tile, 255),
+                ],
+            ));
+            boxes.push(mk_caul(
+                [2.0, 3.0, 14.0],
+                [14.0, 16.0, 16.0],
+                &[
+                    (FACE_NORTH, tile, 255),
+                    (FACE_SOUTH, tile, FACE_SOUTH as u8),
+                    (FACE_UP, top_tile, FACE_UP as u8),
+                    (FACE_DOWN, cauldron_inner_tile, 255),
+                ],
+            ));
+            // Inner basin floor [2,3,2]..[14,4,14]
+            boxes.push(mk_caul(
+                [2.0, 3.0, 2.0],
+                [14.0, 4.0, 14.0],
+                &[
+                    (FACE_UP, cauldron_inner_tile, 255),
+                    (FACE_DOWN, cauldron_inner_tile, 255),
+                ],
+            ));
+            // 4 notched L-shaped feet (y=0..3)
+            type FootSpec<'a> = ([f32; 3], [f32; 3], &'a [(usize, u8)]);
+            let feet: &[FootSpec<'_>] = &[
+                (
+                    [0.0, 0.0, 0.0],
+                    [4.0, 3.0, 2.0],
+                    &[
+                        (FACE_NORTH, FACE_NORTH as u8),
+                        (FACE_EAST, 255),
+                        (FACE_SOUTH, 255),
+                        (FACE_WEST, FACE_WEST as u8),
+                    ],
+                ),
+                (
+                    [0.0, 0.0, 2.0],
+                    [2.0, 3.0, 4.0],
+                    &[
+                        (FACE_EAST, 255),
+                        (FACE_SOUTH, 255),
+                        (FACE_WEST, FACE_WEST as u8),
+                    ],
+                ),
+                (
+                    [12.0, 0.0, 0.0],
+                    [16.0, 3.0, 2.0],
+                    &[
+                        (FACE_NORTH, FACE_NORTH as u8),
+                        (FACE_EAST, FACE_EAST as u8),
+                        (FACE_SOUTH, 255),
+                        (FACE_WEST, 255),
+                    ],
+                ),
+                (
+                    [14.0, 0.0, 2.0],
+                    [16.0, 3.0, 4.0],
+                    &[
+                        (FACE_EAST, FACE_EAST as u8),
+                        (FACE_SOUTH, 255),
+                        (FACE_WEST, 255),
+                    ],
+                ),
+                (
+                    [0.0, 0.0, 14.0],
+                    [4.0, 3.0, 16.0],
+                    &[
+                        (FACE_NORTH, 255),
+                        (FACE_EAST, 255),
+                        (FACE_SOUTH, FACE_SOUTH as u8),
+                        (FACE_WEST, FACE_WEST as u8),
+                    ],
+                ),
+                (
+                    [0.0, 0.0, 12.0],
+                    [2.0, 3.0, 14.0],
+                    &[
+                        (FACE_NORTH, 255),
+                        (FACE_EAST, 255),
+                        (FACE_WEST, FACE_WEST as u8),
+                    ],
+                ),
+                (
+                    [12.0, 0.0, 14.0],
+                    [16.0, 3.0, 16.0],
+                    &[
+                        (FACE_NORTH, 255),
+                        (FACE_EAST, FACE_EAST as u8),
+                        (FACE_SOUTH, FACE_SOUTH as u8),
+                        (FACE_WEST, 255),
+                    ],
+                ),
+                (
+                    [14.0, 0.0, 12.0],
+                    [16.0, 3.0, 14.0],
+                    &[
+                        (FACE_NORTH, 255),
+                        (FACE_EAST, FACE_EAST as u8),
+                        (FACE_WEST, 255),
+                    ],
+                ),
+            ];
+            for &(fmin, fmax, side_list) in feet {
+                let mut fspecs: Vec<(usize, u16, u8)> =
+                    side_list.iter().map(|&(fi, cf)| (fi, tile, cf)).collect();
+                fspecs.push((FACE_DOWN, bottom_tile, FACE_DOWN as u8));
+                boxes.push(mk_caul(fmin, fmax, &fspecs));
+            }
+            // Optional liquid / snow fill inside cauldron (`water_cauldron` / `lava_cauldron` / `powder_snow_cauldron`)
+            if let Some((ctile, _is_lava)) = cauldron_content_tile {
+                let lvl = if base == "lava_cauldron" {
+                    3u8
+                } else {
+                    extract_prop(full_spec, "level")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .unwrap_or(3)
+                        .clamp(1, 3)
+                };
+                let cy = match lvl {
+                    1 => 9.0f32,
+                    2 => 12.0f32,
+                    _ => 15.0f32,
+                };
+                boxes.push(mk_caul(
+                    [2.0, 4.0, 2.0],
+                    [14.0, cy, 14.0],
+                    &[(FACE_UP, ctile, 255)],
+                ));
+            }
+            Some(Arc::new(BakedBlockModel {
+                boxes,
+                casts_shadow: true,
+                is_opaque_full_cube: false,
+            }))
+        }
         BlockShape::CrossPlant => {
+            if matches!(
+                base,
+                "wheat" | "carrots" | "potatoes" | "beetroots" | "nether_wart"
+            ) {
+                // Exact Mojang `models/block/crop.json`: 4 parallel hash-grid (`#`) double-sided planes at x=4, x=12, z=4, z=12!
+                let f_fwd = mk_face([0.0, 0.0, 16.0, 16.0]);
+                let f_rev = mk_face([16.0, 0.0, 0.0, 16.0]);
+                let mk_x_plane = |x_px: f32, flip: bool| -> BakedBox {
+                    let mut faces = [BakedFace::default(); 6];
+                    faces[FACE_WEST] = if flip { f_rev } else { f_fwd };
+                    faces[FACE_EAST] = if flip { f_fwd } else { f_rev };
+                    BakedBox {
+                        bmin: [(x_px - 0.04) * S, 0.0, 0.0],
+                        bmax: [(x_px + 0.04) * S, 16.0 * S, 16.0 * S],
+                        has_rot: false,
+                        rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                        trans: [0.0, 0.0, 0.0],
+                        faces,
+                    }
+                };
+                let mk_z_plane = |z_px: f32, flip: bool| -> BakedBox {
+                    let mut faces = [BakedFace::default(); 6];
+                    faces[FACE_NORTH] = if flip { f_rev } else { f_fwd };
+                    faces[FACE_SOUTH] = if flip { f_fwd } else { f_rev };
+                    BakedBox {
+                        bmin: [0.0, 0.0, (z_px - 0.04) * S],
+                        bmax: [16.0 * S, 16.0 * S, (z_px + 0.04) * S],
+                        has_rot: false,
+                        rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                        trans: [0.0, 0.0, 0.0],
+                        faces,
+                    }
+                };
+                return Some(Arc::new(BakedBlockModel {
+                    boxes: vec![
+                        mk_x_plane(4.0, false),
+                        mk_x_plane(12.0, true),
+                        mk_z_plane(4.0, false),
+                        mk_z_plane(12.0, true),
+                    ],
+                    casts_shadow: false,
+                    is_opaque_full_cube: false,
+                }));
+            }
             if base == "bamboo" {
                 // Authentic Mojang vertical 3x3px bamboo stalk (using bamboo_block texture) + optional crossed foliage sprigs
                 let mut boxes = Vec::with_capacity(3);
@@ -774,71 +1357,285 @@ pub(super) fn build_vanilla_baked_model(
             // Special authentic Mojang 3D models for packed-sprite vanilla blocks!
             if base == "brewing_stand" {
                 let mut boxes = Vec::with_capacity(7);
-                // 1) Three 2px-tall cobblestone pedestal feet (exact Mojang brewing_stand.json footprint)
-                boxes.push(mk_box_tile(
-                    cobble_tile,
-                    [9.0, 0.0, 5.0],
-                    [15.0, 2.0, 11.0],
-                    [0.0, 14.0, 6.0, 16.0],
-                    [9.0, 5.0, 15.0, 11.0],
-                    [9.0, 5.0, 15.0, 11.0],
-                ));
-                boxes.push(mk_box_tile(
-                    cobble_tile,
-                    [2.0, 0.0, 1.0],
-                    [8.0, 2.0, 7.0],
-                    [0.0, 14.0, 6.0, 16.0],
-                    [2.0, 1.0, 8.0, 7.0],
-                    [2.0, 1.0, 8.0, 7.0],
-                ));
-                boxes.push(mk_box_tile(
-                    cobble_tile,
-                    [2.0, 0.0, 9.0],
-                    [8.0, 2.0, 15.0],
-                    [0.0, 14.0, 6.0, 16.0],
-                    [2.0, 9.0, 8.0, 15.0],
-                    [2.0, 9.0, 8.0, 15.0],
-                ));
-                // 2) Central vertical blaze rod (2x14x2 px) sampling exact center blaze rod strip [7,2,9,16]
-                boxes.push(mk_box(
-                    [7.0, 0.0, 7.0],
-                    [9.0, 14.0, 9.0],
-                    [7.0, 2.0, 9.0, 16.0],
-                    [7.0, 2.0, 9.0, 4.0],
-                    [7.0, 14.0, 9.0, 16.0],
-                ));
-                // 3) Three radial thin hanger arms at 0°, +120°, -120° over the 3 feet (respecting has_bottle_0/1/2!)
-                let arm_specs = [
-                    ("has_bottle_0", 0.0f32),
-                    ("has_bottle_1", 120.0f32),
-                    ("has_bottle_2", -120.0f32),
-                ];
-                for (prop_k, deg) in arm_specs {
-                    let has_bottle = matches!(extract_prop(full_spec, prop_k), Some("true"));
-                    let (uv_south, uv_north) = if has_bottle {
-                        // Left half [0..8] has the hanging potion bottle; align u=8 against center rod, u=0 outward!
-                        ([8.0, 0.0, 0.0, 14.0], [0.0, 0.0, 8.0, 14.0])
-                    } else {
-                        // Right half [8..16] is the empty metal hanger arm; align u=8 against center rod, u=16 outward!
-                        ([8.0, 0.0, 16.0, 14.0], [16.0, 0.0, 8.0, 14.0])
-                    };
+                // 1) Three 2px-tall base feet using authentic `brewing_stand_base` texture & exact Mojang footprints!
+                let mk_foot = |bmin: [f32; 3],
+                               bmax: [f32; 3],
+                               up_uv: [f32; 4],
+                               ns_uv: [f32; 4],
+                               we_uv: [f32; 4]|
+                 -> BakedBox {
                     let mut faces = [BakedFace::default(); 6];
-                    faces[FACE_SOUTH] = mk_face(uv_south);
-                    faces[FACE_NORTH] = mk_face(uv_north);
-                    let arm = BakedBox {
-                        bmin: [8.0 * S, 0.0 * S, 7.8 * S],
-                        bmax: [15.5 * S, 14.0 * S, 8.2 * S],
+                    faces[FACE_UP] = mk_face_tile(brewing_stand_base_tile, up_uv);
+                    let mut dn = mk_face_tile(brewing_stand_base_tile, up_uv);
+                    dn.cullface = FACE_DOWN as u8;
+                    faces[FACE_DOWN] = dn;
+                    faces[FACE_NORTH] = mk_face_tile(brewing_stand_base_tile, ns_uv);
+                    faces[FACE_SOUTH] = mk_face_tile(brewing_stand_base_tile, ns_uv);
+                    faces[FACE_WEST] = mk_face_tile(brewing_stand_base_tile, we_uv);
+                    faces[FACE_EAST] = mk_face_tile(brewing_stand_base_tile, we_uv);
+                    BakedBox {
+                        bmin: [bmin[0] * S, bmin[1] * S, bmin[2] * S],
+                        bmax: [bmax[0] * S, bmax[1] * S, bmax[2] * S],
                         has_rot: false,
                         rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
                         trans: [0.0, 0.0, 0.0],
                         faces,
+                    }
+                };
+                boxes.push(mk_foot(
+                    [9.0, 0.0, 5.0],
+                    [15.0, 2.0, 11.0],
+                    [9.0, 5.0, 15.0, 11.0],
+                    [9.0, 14.0, 15.0, 16.0],
+                    [5.0, 14.0, 11.0, 16.0],
+                ));
+                boxes.push(mk_foot(
+                    [1.0, 0.0, 1.0],
+                    [7.0, 2.0, 7.0],
+                    [1.0, 1.0, 7.0, 7.0],
+                    [1.0, 14.0, 7.0, 16.0],
+                    [1.0, 14.0, 7.0, 16.0],
+                ));
+                boxes.push(mk_foot(
+                    [1.0, 0.0, 9.0],
+                    [7.0, 2.0, 15.0],
+                    [1.0, 9.0, 7.0, 15.0],
+                    [1.0, 14.0, 7.0, 16.0],
+                    [9.0, 14.0, 15.0, 16.0],
+                ));
+                // 2) Central vertical blaze rod (2x14x2 px) with exact Mojang side [7,2,9,16] & cap [7,7,9,9] UVs!
+                boxes.push(mk_box(
+                    [7.0, 0.0, 7.0],
+                    [9.0, 14.0, 9.0],
+                    [7.0, 2.0, 9.0, 16.0],
+                    [7.0, 7.0, 9.0, 9.0],
+                    [7.0, 7.0, 9.0, 9.0],
+                ));
+                // 3) Three radial hanger arms matching exact Mojang `brewing_stand_{empty,bottle}{0,1,2}.json`!
+                let mk_arm =
+                    |x0: f32, x1: f32, deg: f32, uv_n: [f32; 4], uv_s: [f32; 4]| -> BakedBox {
+                        let mut faces = [BakedFace::default(); 6];
+                        faces[FACE_NORTH] = mk_face(uv_n);
+                        faces[FACE_SOUTH] = mk_face(uv_s);
+                        let arm = BakedBox {
+                            bmin: [x0 * S, 0.0, 7.96 * S],
+                            bmax: [x1 * S, 16.0 * S, 8.04 * S],
+                            has_rot: false,
+                            rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                            trans: [0.0, 0.0, 0.0],
+                            faces,
+                        };
+                        if deg != 0.0 {
+                            apply_center_rot(arm, rot_y(deg))
+                        } else {
+                            arm
+                        }
                     };
-                    boxes.push(apply_center_rot(arm, rot_y(deg)));
+                let b0 = matches!(extract_prop(full_spec, "has_bottle_0"), Some("true"));
+                let (n0, s0) = if b0 {
+                    ([0.0, 0.0, 8.0, 16.0], [8.0, 0.0, 0.0, 16.0])
+                } else {
+                    ([16.0, 0.0, 8.0, 16.0], [8.0, 0.0, 16.0, 16.0])
+                };
+                boxes.push(mk_arm(8.0, 16.0, 0.0, n0, s0));
+                for (prop_k, deg) in [("has_bottle_1", -45.0f32), ("has_bottle_2", 45.0f32)] {
+                    let hb = matches!(extract_prop(full_spec, prop_k), Some("true"));
+                    let (un, us) = if hb {
+                        ([8.0, 0.0, 0.0, 16.0], [0.0, 0.0, 8.0, 16.0])
+                    } else {
+                        ([8.0, 0.0, 16.0, 16.0], [16.0, 0.0, 8.0, 16.0])
+                    };
+                    boxes.push(mk_arm(-0.41, 7.59, deg, un, us));
                 }
                 return Some(Arc::new(BakedBlockModel {
                     boxes,
                     casts_shadow: true,
                     is_opaque_full_cube: false,
+                }));
+            }
+
+            if base == "tripwire_hook" {
+                // Exact Mojang `tripwire_hook.json` / `tripwire_hook_attached.json` 3D wall-mounted wooden base + lever + iron ring!
+                let attached = matches!(extract_prop(full_spec, "attached"), Some("true"));
+                let powered = matches!(extract_prop(full_spec, "powered"), Some("true"));
+                let mut boxes = Vec::with_capacity(7);
+
+                // 1) Wall-mounted oak wood backing plate [6,1,14]..[10,9,16]
+                let mut base_faces = [BakedFace::default(); 6];
+                base_faces[FACE_DOWN] = mk_face_tile(oak_planks_tile, [6.0, 14.0, 10.0, 16.0]);
+                base_faces[FACE_UP] = mk_face_tile(oak_planks_tile, [6.0, 0.0, 10.0, 2.0]);
+                base_faces[FACE_NORTH] = mk_face_tile(oak_planks_tile, [6.0, 7.0, 10.0, 15.0]);
+                let mut bs = mk_face_tile(oak_planks_tile, [6.0, 7.0, 10.0, 15.0]);
+                bs.cullface = FACE_SOUTH as u8;
+                base_faces[FACE_SOUTH] = bs;
+                base_faces[FACE_WEST] = mk_face_tile(oak_planks_tile, [0.0, 7.0, 2.0, 15.0]);
+                base_faces[FACE_EAST] = mk_face_tile(oak_planks_tile, [14.0, 7.0, 16.0, 15.0]);
+                boxes.push(BakedBox {
+                    bmin: [6.0 * S, 1.0 * S, 14.0 * S],
+                    bmax: [10.0 * S, 9.0 * S, 16.0 * S],
+                    has_rot: false,
+                    rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                    trans: [0.0, 0.0, 0.0],
+                    faces: base_faces,
+                });
+
+                // 2) Wooden lever arm [7.4,5.2,10]..[8.8,6.8,14]
+                let mut arm_faces = [BakedFace::default(); 6];
+                arm_faces[FACE_DOWN] = mk_face_tile(oak_planks_tile, [7.0, 9.0, 9.0, 14.0]);
+                arm_faces[FACE_UP] = mk_face_tile(oak_planks_tile, [7.0, 2.0, 9.0, 7.0]);
+                arm_faces[FACE_NORTH] = mk_face_tile(oak_planks_tile, [7.0, 9.0, 9.0, 11.0]);
+                arm_faces[FACE_SOUTH] = mk_face_tile(oak_planks_tile, [7.0, 9.0, 9.0, 11.0]);
+                arm_faces[FACE_WEST] = mk_face_tile(oak_planks_tile, [2.0, 9.0, 7.0, 11.0]);
+                arm_faces[FACE_EAST] = mk_face_tile(oak_planks_tile, [9.0, 9.0, 14.0, 11.0]);
+                let mut arm_box = BakedBox {
+                    bmin: [7.4 * S, 5.2 * S, 10.0 * S],
+                    bmax: [8.8 * S, 6.8 * S, 14.0 * S],
+                    has_rot: false,
+                    rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                    trans: [0.0, 0.0, 0.0],
+                    faces: arm_faces,
+                };
+                if powered {
+                    arm_box = apply_pivot_rot(arm_box, [8.0, 6.0, 14.0], rot_x(-22.5));
+                } else if !attached {
+                    arm_box = apply_pivot_rot(arm_box, [8.0, 6.0, 14.0], rot_x(45.0));
+                }
+                boxes.push(arm_box);
+
+                // 3) Iron ring hook + 4 inner cutout hole walls
+                let (ring_min, ring_max, ring_pivot, ring_angle) = if attached {
+                    (
+                        [6.2f32, 4.2, 6.7],
+                        [9.8f32, 5.0, 10.3],
+                        [8.0, 4.2, 6.7],
+                        -22.5f32,
+                    )
+                } else {
+                    (
+                        [6.2f32, 3.8, 7.9],
+                        [9.8f32, 4.6, 11.5],
+                        [8.0, 6.0, 5.2],
+                        -45.0f32,
+                    )
+                };
+                let mut ring_faces = [BakedFace::default(); 6];
+                ring_faces[FACE_DOWN] = mk_face([5.0, 3.0, 11.0, 9.0]);
+                ring_faces[FACE_UP] = mk_face([5.0, 3.0, 11.0, 9.0]);
+                ring_faces[FACE_NORTH] = mk_face([5.0, 3.0, 11.0, 4.0]);
+                ring_faces[FACE_SOUTH] = mk_face([5.0, 8.0, 11.0, 9.0]);
+                ring_faces[FACE_WEST] = mk_face([5.0, 8.0, 11.0, 9.0]);
+                ring_faces[FACE_EAST] = mk_face([5.0, 3.0, 11.0, 4.0]);
+                let ring_r = rot_x(ring_angle);
+                boxes.push(apply_pivot_rot(
+                    BakedBox {
+                        bmin: [ring_min[0] * S, ring_min[1] * S, ring_min[2] * S],
+                        bmax: [ring_max[0] * S, ring_max[1] * S, ring_max[2] * S],
+                        has_rot: false,
+                        rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                        trans: [0.0, 0.0, 0.0],
+                        faces: ring_faces,
+                    },
+                    ring_pivot,
+                    ring_r,
+                ));
+                let z_in0 = ring_min[2] + 1.2;
+                let z_in1 = ring_max[2] - 1.2;
+                type RingInnerSpec = ([f32; 3], [f32; 3], usize, [f32; 4]);
+                let inner_specs: &[RingInnerSpec] = &[
+                    (
+                        [7.4, ring_min[1], z_in1 - 0.04],
+                        [8.6, ring_max[1], z_in1 + 0.04],
+                        FACE_NORTH,
+                        [7.0, 8.0, 9.0, 9.0],
+                    ),
+                    (
+                        [7.4, ring_min[1], z_in0 - 0.04],
+                        [8.6, ring_max[1], z_in0 + 0.04],
+                        FACE_SOUTH,
+                        [7.0, 3.0, 9.0, 4.0],
+                    ),
+                    (
+                        [7.36, ring_min[1], z_in0],
+                        [7.44, ring_max[1], z_in1],
+                        FACE_EAST,
+                        [7.0, 8.0, 9.0, 9.0],
+                    ),
+                    (
+                        [8.56, ring_min[1], z_in0],
+                        [8.64, ring_max[1], z_in1],
+                        FACE_WEST,
+                        [7.0, 3.0, 9.0, 4.0],
+                    ),
+                ];
+                for &(imin, imax, fidx, uv) in inner_specs {
+                    let mut ifaces = [BakedFace::default(); 6];
+                    ifaces[fidx] = mk_face(uv);
+                    boxes.push(apply_pivot_rot(
+                        BakedBox {
+                            bmin: [imin[0] * S, imin[1] * S, imin[2] * S],
+                            bmax: [imax[0] * S, imax[1] * S, imax[2] * S],
+                            has_rot: false,
+                            rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                            trans: [0.0, 0.0, 0.0],
+                            faces: ifaces,
+                        },
+                        ring_pivot,
+                        ring_r,
+                    ));
+                }
+
+                // Mojang blockstate: north=0°, east=90° CW, south=180°, west=270° CW
+                let y_cw: i32 = match extract_prop(full_spec, "facing") {
+                    Some("east") => 90,
+                    Some("south") => 180,
+                    Some("west") => 270,
+                    _ => 0,
+                };
+                if y_cw != 0 {
+                    let r = rot_y(-(y_cw as f32));
+                    boxes = boxes.into_iter().map(|b| apply_center_rot(b, r)).collect();
+                }
+                return Some(Arc::new(BakedBlockModel {
+                    boxes,
+                    casts_shadow: false,
+                    is_opaque_full_cube: false,
+                }));
+            }
+
+            if matches!(base, "carved_pumpkin" | "jack_o_lantern") {
+                // Exact Mojang `orientable`: carved/lit face ONLY on `facing` side, `pumpkin_side` on other 3 sides, `pumpkin_top` on top/bottom!
+                let front_face = match extract_prop(full_spec, "facing") {
+                    Some("south") => FACE_SOUTH,
+                    Some("west") => FACE_WEST,
+                    Some("east") => FACE_EAST,
+                    _ => FACE_NORTH,
+                };
+                let mut faces = [BakedFace::default(); 6];
+                for (fidx, slot) in faces.iter_mut().enumerate() {
+                    let ftile = if fidx == FACE_UP {
+                        top_tile
+                    } else if fidx == FACE_DOWN {
+                        bottom_tile
+                    } else if fidx == front_face {
+                        tile
+                    } else {
+                        pumpkin_side_tile
+                    };
+                    let mut f = mk_face_tile(ftile, [0.0, 0.0, 16.0, 16.0]);
+                    f.cullface = fidx as u8;
+                    *slot = f;
+                }
+                return Some(Arc::new(BakedBlockModel {
+                    boxes: vec![BakedBox {
+                        bmin: [0.0, 0.0, 0.0],
+                        bmax: [1.0, 1.0, 1.0],
+                        has_rot: false,
+                        rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                        trans: [0.0, 0.0, 0.0],
+                        faces,
+                    }],
+                    casts_shadow: true,
+                    is_opaque_full_cube: true,
                 }));
             }
 

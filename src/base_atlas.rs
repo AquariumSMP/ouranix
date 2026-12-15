@@ -396,7 +396,18 @@ fn paint_cleanroom_tile(tidx: usize, hint: Option<&TileHint>) -> [u8; 1024] {
     let is_prismarine = blk.contains("prismarine");
     let is_red_brick = blk == "bricks" || blk.starts_with("brick_");
     let is_bars_or_chain = blk.contains("bars") || blk.contains("chain") || blk.contains("grate");
-    let is_flower_or_plant = h.transparent
+    let is_crop = blk == "wheat"
+        || blk.starts_with("wheat_stage")
+        || blk == "carrots"
+        || blk.starts_with("carrots_stage")
+        || blk == "potatoes"
+        || blk.starts_with("potatoes_stage")
+        || blk == "beetroots"
+        || blk.starts_with("beetroots_stage")
+        || blk == "nether_wart"
+        || blk.starts_with("nether_wart_stage");
+    let is_flower_or_plant = !is_crop
+        && h.transparent
         && !is_glass
         && !is_water
         && !is_bars_or_chain
@@ -630,6 +641,37 @@ fn paint_cleanroom_tile(tidx: usize, hint: Option<&TileHint>) -> [u8; 1024] {
                     x == 1 || x == 14 || y == 1 || y == 14 || x == 7 || x == 8 || y == 7 || y == 8;
                 if frame {
                     (scale_rgb(h.rgb, 0.92 + (n_coarse - 0.5) * 0.14), 255u8)
+                } else {
+                    ([0, 0, 0], 0u8)
+                }
+            } else if is_crop {
+                let stage: u32 = blk
+                    .rsplit_once("stage")
+                    .and_then(|(_, s)| s.parse::<u32>().ok())
+                    .unwrap_or(if blk.starts_with("wheat") { 7 } else { 3 });
+                let max_stage: u32 = if blk.starts_with("wheat") {
+                    7
+                } else if blk.starts_with("nether_wart") {
+                    2
+                } else {
+                    3
+                };
+                let crop_h = 3 + ((stage * 12) / max_stage.max(1));
+                let y_top = 16u32.saturating_sub(crop_h);
+                let stalk = y >= y_top && matches!(x, 2 | 3 | 6 | 7 | 10 | 11 | 13 | 14);
+                let base_col = if blk.starts_with("wheat") {
+                    if stage >= 6 {
+                        [198, 166, 48]
+                    } else {
+                        [96, 152, 46]
+                    }
+                } else if blk.starts_with("nether_wart") {
+                    [126, 22, 28]
+                } else {
+                    [74, 142, 34]
+                };
+                if stalk && (y >= y_top + 2 || n > 0.28) {
+                    (scale_rgb(base_col, 0.90 + (n_coarse - 0.5) * 0.22), 255u8)
                 } else {
                     ([0, 0, 0], 0u8)
                 }
@@ -921,10 +963,34 @@ fn build_tile_hints(base_meta_json: &Value) -> HashMap<u16, TileHint> {
     {
         for (stem, tidx_val) in extras {
             if let Some(tidx) = tidx_val.as_u64().map(|n| n as u16) {
+                let rgb = if stem.starts_with("wheat_stage") {
+                    let st = stem
+                        .strip_prefix("wheat_stage")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .unwrap_or(7)
+                        .min(7);
+                    blend_rgb([82, 148, 42], [208, 180, 62], st as f32 / 7.0)
+                } else if stem.starts_with("carrots_stage") || stem.starts_with("potatoes_stage") {
+                    [72, 148, 44]
+                } else if stem.starts_with("beetroots_stage") {
+                    [76, 142, 46]
+                } else if stem.starts_with("nether_wart_stage") {
+                    [148, 32, 38]
+                } else if stem == "cauldron_inner" {
+                    [58, 58, 62]
+                } else if stem == "brewing_stand_base" {
+                    [118, 118, 120]
+                } else if stem == "farmland_moist" {
+                    [82, 54, 34]
+                } else if stem == "pumpkin_side" {
+                    [198, 118, 25]
+                } else {
+                    [173, 137, 83]
+                };
                 hints.entry(tidx).or_insert_with(|| TileHint {
                     block: stem.clone(),
                     role: FaceRole::Side,
-                    rgb: [173, 137, 83],
+                    rgb,
                     transparent: false,
                     emissive: false,
                 });
@@ -1063,7 +1129,7 @@ pub fn scan_client_jars_dir(dir: &Path) -> Option<PathBuf> {
         .find(|cand| jar_contains_vanilla_block_textures(cand))
 }
 
-const ATLAS_EXTRACTOR_VERSION: &str = "v3";
+const ATLAS_EXTRACTOR_VERSION: &str = "v4";
 
 fn jar_stamp_with_sha(path: &Path, sha256_hex: &str) -> String {
     let meta = fs::metadata(path).ok();
@@ -1812,11 +1878,13 @@ mod tests {
             &loaded_folder.base_tiles[st_top as usize][0..4],
             &[42, 173, 211, 255]
         );
+        let expected_prefix = format!("{}|", ATLAS_EXTRACTOR_VERSION);
         assert!(
             fs::read_to_string(tmp_assets.join(".atlas_jar_stamp"))
                 .unwrap()
-                .starts_with("v3|"),
-            "written .atlas_jar_stamp must include v3 extractor version"
+                .starts_with(&expected_prefix),
+            "written .atlas_jar_stamp must include {} extractor version",
+            ATLAS_EXTRACTOR_VERSION
         );
 
         // Stale v1 stamp (without `v2|` prefix) must invalidate cached atlas.png and re-extract!

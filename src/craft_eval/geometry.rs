@@ -43,7 +43,7 @@ fn subvoxel_top_offset(shape: BlockShape, _spec: &str) -> f64 {
                 0.18
             }
         }
-        BlockShape::Carpet | BlockShape::PressurePlate | BlockShape::Button { .. } => 0.18,
+        BlockShape::Carpet | BlockShape::PressurePlate { .. } | BlockShape::Button { .. } => 0.18,
         BlockShape::WallPost | BlockShape::FencePost | BlockShape::FenceGate { .. } => 0.85,
         _ => 1.0,
     }
@@ -661,7 +661,7 @@ pub fn evaluate_eave_overhang(
                 | BlockShape::Banner { .. }
                 | BlockShape::Bell
                 | BlockShape::Carpet
-                | BlockShape::PressurePlate
+                | BlockShape::PressurePlate { .. }
                 | BlockShape::Button { .. }
         )
     };

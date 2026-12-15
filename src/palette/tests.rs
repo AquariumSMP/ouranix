@@ -808,3 +808,300 @@ fn test_vanilla_lectern_flower_pot_azalea_button_iron_door_and_honey_block() {
         "two adjacent honey_blocks must cull 2 shared outer shell faces (144 - 12 = 132 verts)"
     );
 }
+
+#[test]
+fn test_v185_vanilla_models_and_multiface_textures() {
+    use crate::mod_models::{FACE_DOWN, FACE_EAST, FACE_NORTH, FACE_SOUTH, FACE_UP, FACE_WEST};
+
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    // 0. Guard atlas_meta.json invariants: tile_count > max_tile across blocks & extra_tiles
+    let meta_val: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(assets.join("atlas_meta.json")).unwrap())
+            .unwrap();
+    let declared_tiles = meta_val["tile_count"].as_u64().unwrap();
+    let declared_blocks = meta_val["block_count"].as_u64().unwrap() as usize;
+    let blocks_obj = meta_val["blocks"].as_object().unwrap();
+    assert_eq!(declared_blocks, blocks_obj.len());
+    let mut max_tile = 0u64;
+    for entry in blocks_obj.values() {
+        for f in ["top", "side", "bottom"] {
+            max_tile = max_tile.max(entry[f].as_u64().unwrap());
+        }
+    }
+    for v in meta_val["extra_tiles"].as_object().unwrap().values() {
+        max_tile = max_tile.max(v.as_u64().unwrap());
+    }
+    assert!(
+        declared_tiles > max_tile,
+        "atlas_meta.json tile_count ({}) must exceed max tile index ({})",
+        declared_tiles,
+        max_tile
+    );
+
+    let mut pal = Palette::load_with_auto_mc_jar(&assets, false);
+
+    // 1. Fence Gate: 8-box hollow frame (closed/open) + in_wall=true 3px drop
+    let fg_closed = pal.get_or_insert("dark_oak_fence_gate[facing=south,open=false,in_wall=false]");
+    let fg_open = pal.get_or_insert("dark_oak_fence_gate[facing=south,open=true,in_wall=false]");
+    let fg_wall = pal.get_or_insert("dark_oak_fence_gate[facing=south,open=false,in_wall=true]");
+    let bm_fgc = pal.vis(fg_closed).baked_model.as_ref().unwrap();
+    let bm_fgo = pal.vis(fg_open).baked_model.as_ref().unwrap();
+    let bm_fgw = pal.vis(fg_wall).baked_model.as_ref().unwrap();
+    assert_eq!(bm_fgc.boxes.len(), 8);
+    assert_eq!(bm_fgo.boxes.len(), 8);
+    assert_eq!(bm_fgw.boxes.len(), 8);
+    let min_y_normal = bm_fgc
+        .boxes
+        .iter()
+        .map(|b| b.bmin[1])
+        .fold(f32::INFINITY, f32::min);
+    let min_y_inwall = bm_fgw
+        .boxes
+        .iter()
+        .map(|b| b.bmin[1])
+        .fold(f32::INFINITY, f32::min);
+    assert!(
+        ((min_y_normal - min_y_inwall) - 3.0 / 16.0).abs() < 1e-4,
+        "in_wall=true fence gate must drop by 3px (normal={} vs in_wall={})",
+        min_y_normal,
+        min_y_inwall
+    );
+
+    // 2. Crops (# 4-plane Mojang crop.json + distinct age stages) & Farmland (dirt sides + moist top)
+    for (crop, young, mature) in [
+        ("wheat", "wheat[age=0]", "wheat[age=7]"),
+        ("carrots", "carrots[age=0]", "carrots[age=7]"),
+        ("potatoes", "potatoes[age=0]", "potatoes[age=7]"),
+        ("beetroots", "beetroots[age=0]", "beetroots[age=3]"),
+        ("nether_wart", "nether_wart[age=0]", "nether_wart[age=3]"),
+    ] {
+        let id_y = pal.get_or_insert(young);
+        let id_m = pal.get_or_insert(mature);
+        assert_eq!(pal.vis(id_y).shape, BlockShape::CrossPlant, "{}", crop);
+        assert_ne!(
+            pal.vis(id_y).side_tile,
+            pal.vis(id_m).side_tile,
+            "{} young vs mature must use distinct stage tiles",
+            crop
+        );
+        let cbm = pal.vis(id_m).baked_model.as_ref().unwrap();
+        assert_eq!(cbm.boxes.len(), 4, "{} must use 4-plane # crop model", crop);
+    }
+    let dirt_id = pal.get_or_insert("dirt");
+    let farm_dry = pal.get_or_insert("farmland[moisture=0]");
+    let farm_wet = pal.get_or_insert("farmland[moisture=7]");
+    assert_eq!(pal.vis(farm_dry).side_tile, pal.vis(dirt_id).side_tile);
+    assert_eq!(pal.vis(farm_dry).bottom_tile, pal.vis(dirt_id).bottom_tile);
+    assert_ne!(
+        pal.vis(farm_dry).top_tile,
+        pal.vis(farm_wet).top_tile,
+        "moist farmland must use farmland_moist top tile"
+    );
+
+    // 3. Smooth / Cut / Chiseled Sandstone & Red Sandstone top vs side textures
+    let ss_base = pal.get_or_insert("sandstone");
+    let ss_top = pal.vis(ss_base).top_tile;
+    assert_ne!(ss_top, pal.vis(ss_base).side_tile);
+    for blk in [
+        "smooth_sandstone",
+        "smooth_sandstone_slab",
+        "smooth_sandstone_stairs",
+    ] {
+        let id = pal.get_or_insert(blk);
+        assert_eq!(pal.vis(id).top_tile, ss_top, "{}", blk);
+        assert_eq!(pal.vis(id).side_tile, ss_top, "{}", blk);
+        assert_eq!(pal.vis(id).bottom_tile, ss_top, "{}", blk);
+    }
+    for blk in ["cut_sandstone", "cut_sandstone_slab", "chiseled_sandstone"] {
+        let id = pal.get_or_insert(blk);
+        assert_eq!(pal.vis(id).top_tile, ss_top, "{}", blk);
+        assert_eq!(pal.vis(id).bottom_tile, ss_top, "{}", blk);
+        assert_ne!(
+            pal.vis(id).side_tile,
+            ss_top,
+            "{} side must differ from smooth top",
+            blk
+        );
+    }
+    let rs_base = pal.get_or_insert("red_sandstone");
+    let rs_top = pal.vis(rs_base).top_tile;
+    assert_ne!(rs_top, pal.vis(rs_base).side_tile);
+    for blk in [
+        "smooth_red_sandstone",
+        "smooth_red_sandstone_slab",
+        "smooth_red_sandstone_stairs",
+    ] {
+        let id = pal.get_or_insert(blk);
+        assert_eq!(pal.vis(id).top_tile, rs_top, "{}", blk);
+        assert_eq!(pal.vis(id).side_tile, rs_top, "{}", blk);
+        assert_eq!(pal.vis(id).bottom_tile, rs_top, "{}", blk);
+    }
+    for blk in [
+        "cut_red_sandstone",
+        "cut_red_sandstone_slab",
+        "chiseled_red_sandstone",
+    ] {
+        let id = pal.get_or_insert(blk);
+        assert_eq!(pal.vis(id).top_tile, rs_top, "{}", blk);
+        assert_eq!(pal.vis(id).bottom_tile, rs_top, "{}", blk);
+        assert_ne!(pal.vis(id).side_tile, rs_top, "{}", blk);
+    }
+
+    // 4. Pressure Plates: 1px (0.0625) unpressed, 0.5px (0.03125) pressed
+    let pp_off = pal.get_or_insert("oak_pressure_plate[powered=false]");
+    let pp_on = pal.get_or_insert("oak_pressure_plate[powered=true]");
+    let wpp_on = pal.get_or_insert("heavy_weighted_pressure_plate[power=5]");
+    let (b_off, n_off) = build_sub_boxes(pal.vis(pp_off).shape, false, false, false, false);
+    let (b_on, n_on) = build_sub_boxes(pal.vis(pp_on).shape, false, false, false, false);
+    let (b_won, n_won) = build_sub_boxes(pal.vis(wpp_on).shape, false, false, false, false);
+    assert_eq!((n_off, n_on, n_won), (1, 1, 1));
+    assert!((b_off[0][4] - 1.0 / 16.0).abs() < 1e-4);
+    assert!((b_on[0][4] - 0.5 / 16.0).abs() < 1e-4);
+    assert!((b_won[0][4] - 0.5 / 16.0).abs() < 1e-4);
+
+    // 5. Fence 2-rail geometry + nether_brick_fence isolation + directional gate & leaves exclusion
+    let oak_f = pal.get_or_insert("oak_fence");
+    let spruce_f = pal.get_or_insert("spruce_fence");
+    let nether_f = pal.get_or_insert("nether_brick_fence");
+    let oak_l = pal.get_or_insert("oak_leaves");
+    let gate_n = pal.get_or_insert("oak_fence_gate[facing=north]");
+    let (fb4, fn4) = build_sub_boxes(pal.vis(oak_f).shape, true, true, true, true);
+    assert_eq!(
+        fn4, 9,
+        "4-way connected fence = 1 post + 8 rails (2 per dir)"
+    );
+    assert!((fb4[1][1] - 6.0 / 16.0).abs() < 1e-4 && (fb4[1][4] - 9.0 / 16.0).abs() < 1e-4);
+    assert!((fb4[2][1] - 12.0 / 16.0).abs() < 1e-4 && (fb4[2][4] - 15.0 / 16.0).abs() < 1e-4);
+    assert!(shape_connects_dir(
+        BlockShape::FencePost,
+        "oak_fence",
+        pal.vis(spruce_f),
+        1,
+        0
+    ));
+    assert!(!shape_connects_dir(
+        BlockShape::FencePost,
+        "nether_brick_fence",
+        pal.vis(oak_f),
+        1,
+        0
+    ));
+    assert!(shape_connects_dir(
+        BlockShape::FencePost,
+        "nether_brick_fence",
+        pal.vis(nether_f),
+        1,
+        0
+    ));
+    assert!(!shape_connects_dir(
+        BlockShape::FencePost,
+        "oak_fence",
+        pal.vis(oak_l),
+        1,
+        0
+    ));
+    assert!(shape_connects_dir(
+        BlockShape::FencePost,
+        "oak_fence",
+        pal.vis(gate_n),
+        1,
+        0
+    ));
+    assert!(!shape_connects_dir(
+        BlockShape::FencePost,
+        "oak_fence",
+        pal.vis(gate_n),
+        0,
+        1
+    ));
+
+    // 6. Cauldron: real cauldron textures + 13-box hollow model + liquid fill levels
+    let ds_tiles = pal.get_or_insert("deepslate_tiles");
+    let caul = pal.get_or_insert("cauldron");
+    let wcaul1 = pal.get_or_insert("water_cauldron[level=1]");
+    let wcaul3 = pal.get_or_insert("water_cauldron[level=3]");
+    let lcaul = pal.get_or_insert("lava_cauldron");
+    assert_ne!(pal.vis(caul).side_tile, pal.vis(ds_tiles).side_tile);
+    assert_ne!(pal.vis(caul).top_tile, pal.vis(caul).side_tile);
+    assert_ne!(pal.vis(caul).bottom_tile, pal.vis(caul).side_tile);
+    assert_eq!(pal.vis(caul).baked_model.as_ref().unwrap().boxes.len(), 13);
+    assert_eq!(
+        pal.vis(wcaul1).baked_model.as_ref().unwrap().boxes.len(),
+        14
+    );
+    assert_eq!(pal.vis(lcaul).baked_model.as_ref().unwrap().boxes.len(), 14);
+    let y_lvl1 = pal.vis(wcaul1).baked_model.as_ref().unwrap().boxes[13].bmax[1];
+    let y_lvl3 = pal.vis(wcaul3).baked_model.as_ref().unwrap().boxes[13].bmax[1];
+    assert!((y_lvl1 - 9.0 / 16.0).abs() < 1e-4);
+    assert!((y_lvl3 - 15.0 / 16.0).abs() < 1e-4);
+
+    // 7. Tripwire Hook: 3D multi-box baked model (not flat cube!)
+    let twh = pal.get_or_insert("tripwire_hook[facing=east,attached=true,powered=false]");
+    assert!(!pal.vis(twh).is_full_cube);
+    assert!(pal.vis(twh).baked_model.as_ref().unwrap().boxes.len() >= 6);
+
+    // 8. Trapdoor: orientable vs non-orientable edge UVs
+    let sp_td = pal.get_or_insert("spruce_trapdoor[facing=north,half=bottom,open=true]");
+    let ok_td = pal.get_or_insert("oak_trapdoor[facing=north,half=bottom,open=true]");
+    let bm_sp = pal.vis(sp_td).baked_model.as_ref().unwrap();
+    let bm_ok = pal.vis(ok_td).baked_model.as_ref().unwrap();
+    assert_eq!(bm_sp.boxes[0].faces[FACE_WEST].uv_rot, 1);
+    assert_eq!(bm_sp.boxes[0].faces[FACE_EAST].uv_rot, 1);
+    assert_eq!(bm_ok.boxes[0].faces[FACE_WEST].uv_rot, 0);
+    assert_eq!(bm_ok.boxes[0].faces[FACE_EAST].uv_rot, 0);
+
+    // 9. Pumpkin, Carved Pumpkin, Jack o'Lantern & Melon
+    let pump = pal.get_or_insert("pumpkin");
+    let cp_e = pal.get_or_insert("carved_pumpkin[facing=east]");
+    let jl_w = pal.get_or_insert("jack_o_lantern[facing=west]");
+    let mel = pal.get_or_insert("melon");
+    let lime_tc = pal.get_or_insert("lime_terracotta");
+    assert_ne!(pal.vis(pump).top_tile, pal.vis(pump).side_tile);
+    assert_ne!(pal.vis(pump).side_tile, pal.vis(cp_e).side_tile);
+    assert!(pal.vis(cp_e).is_full_cube && pal.vis(jl_w).is_full_cube);
+    let cp_box = &pal.vis(cp_e).baked_model.as_ref().unwrap().boxes[0];
+    assert_eq!(cp_box.faces[FACE_EAST].tile, pal.vis(cp_e).side_tile);
+    assert_eq!(cp_box.faces[FACE_NORTH].tile, pal.vis(pump).side_tile);
+    assert_eq!(cp_box.faces[FACE_SOUTH].tile, pal.vis(pump).side_tile);
+    assert_eq!(cp_box.faces[FACE_WEST].tile, pal.vis(pump).side_tile);
+    assert_eq!(cp_box.faces[FACE_UP].tile, pal.vis(pump).top_tile);
+    assert_eq!(cp_box.faces[FACE_DOWN].tile, pal.vis(pump).top_tile);
+    let jl_box = &pal.vis(jl_w).baked_model.as_ref().unwrap().boxes[0];
+    assert_eq!(jl_box.faces[FACE_WEST].tile, pal.vis(jl_w).side_tile);
+    assert_eq!(jl_box.faces[FACE_EAST].tile, pal.vis(pump).side_tile);
+    assert_ne!(pal.vis(mel).side_tile, pal.vis(lime_tc).side_tile);
+    assert_ne!(pal.vis(mel).top_tile, pal.vis(mel).side_tile);
+
+    // 10. Brewing Stand: uses brewing_stand_base for feet (not cobblestone) + 3 full-height arms
+    let cobble = pal.get_or_insert("cobblestone");
+    let brew = pal.get_or_insert("brewing_stand");
+    let bbm = pal.vis(brew).baked_model.as_ref().unwrap();
+    assert_eq!(bbm.boxes.len(), 7);
+    assert_ne!(
+        bbm.boxes[0].faces[FACE_UP].tile,
+        pal.vis(cobble).side_tile,
+        "brewing_stand feet must use brewing_stand_base tile"
+    );
+    assert!((bbm.boxes[4].bmax[1] - 1.0).abs() < 1e-4);
+
+    // 11. Bonus multi-face blocks: distinct top vs side
+    for blk in [
+        "blackstone",
+        "bamboo_block",
+        "stripped_bamboo_block",
+        "chiseled_tuff",
+        "chiseled_tuff_bricks",
+        "creaking_heart",
+        "crimson_nylium",
+        "warped_nylium",
+        "purpur_pillar",
+    ] {
+        let id = pal.get_or_insert(blk);
+        assert_ne!(
+            pal.vis(id).top_tile,
+            pal.vis(id).side_tile,
+            "{} must have distinct top and side tiles",
+            blk
+        );
+    }
+}

@@ -384,7 +384,7 @@ fn encode_shape_u32(shape: BlockShape) -> u32 {
         }
         BlockShape::Bed => 17,
         BlockShape::WallFlat { facing } => 18 | (((facing as u32) & 3) << 8),
-        BlockShape::PressurePlate => 19,
+        BlockShape::PressurePlate { powered } => 19 | (if powered { 1 << 12 } else { 0 }),
         BlockShape::Button {
             face,
             facing,
@@ -1018,13 +1018,21 @@ impl GpuEngine {
                     });
                 }
             }
+            let is_nether_fence = v.base_name == "nether_brick_fence";
+            let no_fence_conn = v.base_name.ends_with("_leaves")
+                || matches!(
+                    v.base_name.as_str(),
+                    "pumpkin" | "carved_pumpkin" | "jack_o_lantern" | "melon" | "barrier"
+                );
             let flags = (v.transparent as u32)
                 | ((v.emissive as u32) << 1)
                 | ((v.is_water as u32) << 2)
                 | ((v.is_full_cube as u32) << 3)
                 | ((tint_c & 7) << 4)
                 | casts_shadow_bit
-                | ((v.is_waterlogged as u32) << 8);
+                | ((v.is_waterlogged as u32) << 8)
+                | ((is_nether_fence as u32) << 9)
+                | ((no_fence_conn as u32) << 10);
             let rgb = ((v.rgb[0] as u32) << 16) | ((v.rgb[1] as u32) << 8) | (v.rgb[2] as u32);
             GpuBlockVis {
                 tiles_ts: (v.top_tile as u32) | ((v.side_tile as u32) << 16),

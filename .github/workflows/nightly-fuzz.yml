@@ -23,7 +23,7 @@ jobs:
         run: |
           rustup toolchain install nightly --profile minimal
           rustup default nightly
-          rustc --version
+          rustc +nightly --version
 
       - name: Install cargo-fuzz
         uses: taiki-e/install-action@v2
@@ -43,14 +43,19 @@ jobs:
 
       - name: Run all 3 libFuzzer targets with fixed budget and corpus minimization
         shell: bash
+        env:
+          # Override repo rust-toolchain.toml (`channel = "stable"`) for libFuzzer + ASan (-Zsanitizer=address).
+          RUSTUP_TOOLCHAIN: nightly
         run: |
           set +e
           BUDGET="${{ github.event.inputs.seconds_per_target || '120' }}"
+          HOST_TRIPLE="x86_64-unknown-linux-gnu"
           FAILED=0
           for TARGET in fuzz_nbt fuzz_schem fuzz_zip; do
-            echo "=== Fuzzing ${TARGET} for ${BUDGET}s ==="
+            echo "=== Fuzzing ${TARGET} for ${BUDGET}s (${HOST_TRIPLE}) ==="
             mkdir -p "fuzz/corpus/${TARGET}"
-            cargo fuzz run --features libfuzzer "${TARGET}" -- \
+            # Explicit --target overrides musl-linked prebuilt cargo-fuzz defaulting to x86_64-unknown-linux-musl (unsupported by ASan).
+            cargo +nightly fuzz run --target "${HOST_TRIPLE}" --features libfuzzer "${TARGET}" -- \
               -max_total_time="${BUDGET}" \
               -max_len=65536 \
               -rss_limit_mb=2048
@@ -59,7 +64,7 @@ jobs:
               echo "::error::Fuzz target ${TARGET} crashed or timed out (exit=${RC})"
               FAILED=1
             else
-              cargo fuzz cmin --features libfuzzer "${TARGET}" || true
+              cargo +nightly fuzz cmin --target "${HOST_TRIPLE}" --features libfuzzer "${TARGET}" || true
             fi
           done
           exit "${FAILED}"

@@ -180,7 +180,7 @@ fn is_passable_headspace(world: &World, x: i32, y: i32, z: i32) -> bool {
             | BlockShape::WallFlat { .. }
             | BlockShape::Sign { .. }
             | BlockShape::Banner { .. }
-            | BlockShape::PressurePlate
+            | BlockShape::PressurePlate { .. }
             | BlockShape::Carpet
             | BlockShape::CrossPlant
             | BlockShape::Door { .. }

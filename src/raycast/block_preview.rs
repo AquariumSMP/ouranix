@@ -47,7 +47,7 @@ pub(super) fn block_shape_label(shape: BlockShape) -> &'static str {
         BlockShape::Sign { .. } => "sign",
         BlockShape::Bed => "bed",
         BlockShape::WallFlat { .. } => "wall_flat",
-        BlockShape::PressurePlate => "pressure_plate",
+        BlockShape::PressurePlate { .. } => "pressure_plate",
         BlockShape::Button { .. } => "button",
         BlockShape::Banner { .. } => "banner",
         BlockShape::Campfire => "campfire",

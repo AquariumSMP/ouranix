@@ -18,6 +18,7 @@ use shapes::extract_prop;
 pub use shapes::{
     BlockShape, BlockVisual, LiveModConnKind, classify_shape, fluid_corner_heights,
     fluid_single_height, is_vanilla_non_cube_baked_model, parse_fluid_level, shape_connects,
+    shape_connects_dir,
 };
 use vanilla_models::{VanillaModelTiles, build_vanilla_baked_model};
 
@@ -1282,6 +1283,95 @@ impl Palette {
                 .get("lectern_sides")
                 .copied()
                 .unwrap_or(oak_planks_tile);
+            let cauldron_inner_tile = self
+                .extra_tiles
+                .get("cauldron_inner")
+                .copied()
+                .unwrap_or(e.bottom);
+            let cauldron_content_tile = match base.as_str() {
+                "water_cauldron" => self.meta_blocks.get("water").map(|w| (w.top, false)),
+                "lava_cauldron" => self.meta_blocks.get("lava").map(|l| (l.top, true)),
+                "powder_snow_cauldron" => {
+                    self.meta_blocks.get("powder_snow").map(|p| (p.top, false))
+                }
+                _ => None,
+            };
+            let brewing_stand_base_tile = self
+                .extra_tiles
+                .get("brewing_stand_base")
+                .copied()
+                .unwrap_or(cobble_tile);
+            let pumpkin_side_tile = self
+                .extra_tiles
+                .get("pumpkin_side")
+                .copied()
+                .or_else(|| self.meta_blocks.get("pumpkin").map(|p| p.side))
+                .unwrap_or(e.side);
+            // Resolve stateful vanilla stage/moisture tiles (`wheat`/`carrots`/`potatoes`/`beetroots`/`nether_wart` + `farmland[moisture>0]`)
+            let crop_stage_tile = match base.as_str() {
+                "wheat" => {
+                    let age = extract_prop(&full, "age")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .unwrap_or(7)
+                        .min(7);
+                    self.extra_tiles
+                        .get(&format!("wheat_stage{}", age))
+                        .copied()
+                }
+                "carrots" | "potatoes" => {
+                    let age = extract_prop(&full, "age")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .unwrap_or(7)
+                        .min(7);
+                    let st = match age {
+                        0 | 1 => 0,
+                        2 | 3 => 1,
+                        4..=6 => 2,
+                        _ => 3,
+                    };
+                    self.extra_tiles
+                        .get(&format!("{}_stage{}", base, st))
+                        .copied()
+                }
+                "beetroots" => {
+                    let age = extract_prop(&full, "age")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .unwrap_or(3)
+                        .min(3);
+                    self.extra_tiles
+                        .get(&format!("beetroots_stage{}", age))
+                        .copied()
+                }
+                "nether_wart" => {
+                    let age = extract_prop(&full, "age")
+                        .and_then(|s| s.parse::<u8>().ok())
+                        .unwrap_or(3)
+                        .min(3);
+                    let st = match age {
+                        0 => 0,
+                        1 | 2 => 1,
+                        _ => 2,
+                    };
+                    self.extra_tiles
+                        .get(&format!("nether_wart_stage{}", st))
+                        .copied()
+                }
+                _ => None,
+            };
+            let eff_top = if base == "farmland"
+                && extract_prop(&full, "moisture")
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .is_some_and(|m| m > 0)
+            {
+                self.extra_tiles
+                    .get("farmland_moist")
+                    .copied()
+                    .unwrap_or(e.top)
+            } else {
+                crop_stage_tile.unwrap_or(e.top)
+            };
+            let eff_side = crop_stage_tile.unwrap_or(e.side);
+            let eff_bot = crop_stage_tile.unwrap_or(e.bottom);
             let potted_plant_tile = base.strip_prefix("potted_").and_then(|plant_raw| {
                 let pkey = match plant_raw {
                     "azalea_bush" => "azalea",
@@ -1303,9 +1393,9 @@ impl Palette {
                 &full,
                 shape,
                 VanillaModelTiles {
-                    top_tile: e.top,
-                    tile: e.side,
-                    bottom_tile: e.bottom,
+                    top_tile: eff_top,
+                    tile: eff_side,
+                    bottom_tile: eff_bot,
                     cobble_tile,
                     dark_oak_tile,
                     stone_tile,
@@ -1313,6 +1403,10 @@ impl Palette {
                     dirt_tile,
                     oak_planks_tile,
                     lectern_sides_tile,
+                    cauldron_inner_tile,
+                    cauldron_content_tile,
+                    brewing_stand_base_tile,
+                    pumpkin_side_tile,
                     potted_plant_tile,
                 },
             );
@@ -1361,13 +1455,13 @@ impl Palette {
                     || base.contains("beacon")
                     || base == "conduit");
             let has_cutout = Self::is_non_occluding_vanilla_cube(&base)
-                || self.block_has_cutout_tiles(e.top, e.side, e.bottom);
+                || self.block_has_cutout_tiles(eff_top, eff_side, eff_bot);
             BlockVisual {
                 full_spec: full.clone(),
                 base_name: base.clone(),
-                top_tile: e.top,
-                side_tile: e.side,
-                bottom_tile: e.bottom,
+                top_tile: eff_top,
+                side_tile: eff_side,
+                bottom_tile: eff_bot,
                 rgb: e.rgb,
                 transparent,
                 emissive,
@@ -1376,7 +1470,7 @@ impl Palette {
                 shape,
                 is_full_cube: shape == BlockShape::FullCube
                     && !transparent
-                    && baked_model.is_none()
+                    && baked_model.as_ref().is_none_or(|bm| bm.is_opaque_full_cube)
                     && !has_cutout,
                 baked_model,
                 live_mod_conn: None,

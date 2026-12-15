@@ -40,7 +40,9 @@ pub enum BlockShape {
     WallFlat {
         facing: u8,
     },
-    PressurePlate,
+    PressurePlate {
+        powered: bool,
+    },
     /// face: 0=floor, 1=wall, 2=ceiling; facing: 0=north, 1=south, 2=west, 3=east
     Button {
         face: u8,
@@ -301,7 +303,11 @@ pub fn classify_shape(base: &str, full_spec: &str) -> BlockShape {
             facing: parse_facing(full_spec),
         }
     } else if base.ends_with("_pressure_plate") {
-        BlockShape::PressurePlate
+        let powered = matches!(extract_prop(full_spec, "powered"), Some("true"))
+            || extract_prop(full_spec, "power")
+                .and_then(|s| s.parse::<u8>().ok())
+                .is_some_and(|p| p > 0);
+        BlockShape::PressurePlate { powered }
     } else if base.ends_with("_button") {
         let face = match extract_prop(full_spec, "face") {
             Some("wall") => 1,
@@ -465,6 +471,7 @@ pub fn classify_shape(base: &str, full_spec: &str) -> BlockShape {
             | "carrots"
             | "potatoes"
             | "beetroots"
+            | "nether_wart"
     ) || base.ends_with("_tulip")
         || base.ends_with("_sapling")
         || base.ends_with("_cluster")
@@ -494,6 +501,7 @@ pub fn is_vanilla_non_cube_baked_model(base: &str) -> bool {
             | "conduit"
             | "heavy_core"
             | "lever"
+            | "tripwire_hook"
             | "piston_head"
             | "turtle_egg"
             | "sniffer_egg"
@@ -522,11 +530,17 @@ pub fn shape_connects(my_shape: BlockShape, nb: &BlockVisual) -> bool {
                 )
         }
         BlockShape::FencePost => {
-            nb.is_full_cube
+            let excluded = nb.base_name.ends_with("_leaves")
                 || matches!(
-                    nb.shape,
-                    BlockShape::FencePost | BlockShape::WallPost | BlockShape::FenceGate { .. }
-                )
+                    nb.base_name.as_str(),
+                    "pumpkin" | "carved_pumpkin" | "jack_o_lantern" | "melon" | "barrier"
+                );
+            !excluded
+                && (nb.is_full_cube
+                    || matches!(
+                        nb.shape,
+                        BlockShape::FencePost | BlockShape::WallPost | BlockShape::FenceGate { .. }
+                    ))
         }
         BlockShape::PaneThin => {
             nb.is_full_cube
@@ -535,5 +549,42 @@ pub fn shape_connects(my_shape: BlockShape, nb: &BlockVisual) -> bool {
                 || nb.base_name.contains("window")
         }
         _ => false,
+    }
+}
+
+/// Direction-aware connection check (`dx`/`dz` in `-1..=1`) enforcing authentic Minecraft rules:
+/// - `FencePost` & `WallPost` only connect to a `FenceGate` along its post axis (N/S gates connect E/W; E/W gates connect N/S).
+/// - `nether_brick_fence` only connects to `nether_brick_fence` (never cross-connects with wooden fences).
+pub fn shape_connects_dir(
+    my_shape: BlockShape,
+    my_base: &str,
+    nb: &BlockVisual,
+    dx: i32,
+    dz: i32,
+) -> bool {
+    if !shape_connects(my_shape, nb) {
+        return false;
+    }
+    match my_shape {
+        BlockShape::FencePost => {
+            if matches!(nb.shape, BlockShape::FencePost)
+                && (my_base == "nether_brick_fence") != (nb.base_name == "nether_brick_fence")
+            {
+                return false;
+            }
+            if let BlockShape::FenceGate { facing, .. } = nb.shape {
+                let gate_along_x = facing == 0 || facing == 1;
+                return (gate_along_x && dx != 0) || (!gate_along_x && dz != 0);
+            }
+            true
+        }
+        BlockShape::WallPost => {
+            if let BlockShape::FenceGate { facing, .. } = nb.shape {
+                let gate_along_x = facing == 0 || facing == 1;
+                return (gate_along_x && dx != 0) || (!gate_along_x && dz != 0);
+            }
+            true
+        }
+        _ => true,
     }
 }

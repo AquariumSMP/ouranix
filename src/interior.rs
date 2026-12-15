@@ -236,7 +236,7 @@ fn classify_block(id: u16, vis: &BlockVisual) -> CellClass {
             CellClass::TallBarrier
         }
         BlockShape::Carpet
-        | BlockShape::PressurePlate
+        | BlockShape::PressurePlate { .. }
         | BlockShape::Torch
         | BlockShape::WallTorch { .. }
         | BlockShape::Sign { .. }
@@ -343,7 +343,7 @@ fn is_interior_furniture_or_decor(id: u16, vis: &BlockVisual) -> bool {
             | BlockShape::Banner { .. }
             | BlockShape::Sign { .. }
             | BlockShape::HangingSign { .. }
-            | BlockShape::PressurePlate
+            | BlockShape::PressurePlate { .. }
             | BlockShape::Hopper
             | BlockShape::EndRod { .. }
     ) {

@@ -1,6 +1,6 @@
 use crate::palette::{
     BlockShape, biome_tint_code, block_tint_kind, build_sub_boxes_ex, fluid_corner_heights,
-    shape_connects,
+    shape_connects_dir,
 };
 use crate::world::{World, sec_idx};
 use rayon::prelude::*;
@@ -1127,21 +1127,33 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                         BlockShape::WallPost
                                         | BlockShape::FencePost
                                         | BlockShape::PaneThin => (
-                                            shape_connects(
+                                            shape_connects_dir(
                                                 vis.shape,
+                                                &vis.base_name,
                                                 world.palette.vis(get_local(lxi - 1, wy, lzi)),
+                                                -1,
+                                                0,
                                             ),
-                                            shape_connects(
+                                            shape_connects_dir(
                                                 vis.shape,
+                                                &vis.base_name,
                                                 world.palette.vis(get_local(lxi + 1, wy, lzi)),
+                                                1,
+                                                0,
                                             ),
-                                            shape_connects(
+                                            shape_connects_dir(
                                                 vis.shape,
+                                                &vis.base_name,
                                                 world.palette.vis(get_local(lxi, wy, lzi - 1)),
+                                                0,
+                                                -1,
                                             ),
-                                            shape_connects(
+                                            shape_connects_dir(
                                                 vis.shape,
+                                                &vis.base_name,
                                                 world.palette.vis(get_local(lxi, wy, lzi + 1)),
+                                                0,
+                                                1,
                                             ),
                                         ),
                                         _ => (false, false, false, false),

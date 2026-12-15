@@ -1,5 +1,5 @@
 use crate::palette::{
-    BlockShape, build_sub_boxes, camera_tint_code, fluid_corner_heights, shape_connects,
+    BlockShape, build_sub_boxes, camera_tint_code, fluid_corner_heights, shape_connects_dir,
 };
 use crate::world::World;
 use image::{ImageBuffer, Rgba};
