@@ -154,6 +154,14 @@ ouranix serve --allow-remote --auth-token "your-strong-random-secret"
 
 ## Core Capabilities
 
+### Minimalist 3D Studio UI
+
+The embedded web frontend follows a **canvas-first, clutter-free** layout: instead of stacked ribbons or heavy permanent sidebars, controls stay tucked into three compact floating top pills (project & MC version switcher, time-of-day / shader slider, language / wizard / render studio / export) and a collapsible single-column left icon rail. Parallel workflows, GPU status, and one-click MCP client snippets open on demand in a lightweight popover, leaving nearly the entire viewport unobstructed when inspecting live builds.
+
+| Default Viewport & On-Demand Workflow / MCP Popover | Live Scene Inspection (Sample build credit: `@yizhi9jiyan9`) |
+| --- | --- |
+| ![Ouranix Studio minimalist viewport and MCP popover](docs/images/studio_ui_overview.webp) | ![Ouranix Studio live interior inspection viewport](docs/images/studio_ui_scene_yizhi9jiyan9.webp) |
+
 - **Bilingual 3D Studio & Design Branches**: Single binary with an embedded Three.js WebGL2 viewport, async local `.jar` texture extraction, live **English / 中文** UI switching (Studio and offline manual), 4 local parametric wizards, crash recovery, and `ouranix_design_choice` (samples 2–4 variants with server-rendered thumbnails; compare in Studio with keys `1–4` and commit atomically).
 - **Programmable Geometry & Preset Primitives**: Combine 33 parametric structure primitives (`ouranix_build_structure`) with unrestricted Rhai architectural geometry in `ouranix_eval_sculpt` (`mirror_x/z/xz`, `radial_set`, `repeat_linear`, `bezier3`, `bezier_tube`, `polygon_fill`, `revolve`, `hollow_revolve`, `loft_y`, SDF primitives `sd_*`, smooth blends `smin`/`smax`, plus `part_id` / `replace_part` / `auto_resolve`).
 - **Physical Audits, Auto-Repair & Studio-Token Human Appeals**: Built-in `audit_craft` (with `physical_only=true` to check physical invariants without style-proxy advisories) and `ouranix_fix` repair floating clusters, unsupported gravity blocks, roof pinholes, and sealed rooms. Suspected false-positive blocking gates can be appealed only after multiview PNG inspection via `ouranix_inspect_region(mode="appeal_audit")`: a human must click Approve in Ouranix Studio to mint a one-time `approval_token` bound to `(decision_id, world.revision)` (agents cannot self-approve with `human_confirmed=true`), and approved waivers expire immediately if any voxel is modified. Exported schematics can also be checked independently with [`bench/verify.py`](bench/verify.py) and evaluated in the 20-task L3 blind voting web app (`scripts/blind_eval_web.py`).
