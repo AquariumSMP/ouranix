@@ -1168,8 +1168,7 @@
   .onboard-manual-box[hidden] { display: none !important; }
 
   /* Named Parts (`part_id`) & Incremental History Rollback Dock + Isolation Banner */
-  .part-isolate-pill[hidden],
-  .tw-progress-pill[hidden] { display: none !important; }
+  .part-isolate-pill[hidden] { display: none !important; }
   .part-isolate-pill {
     position: fixed; top: var(--tools-top); left: 50%; transform: translateX(-50%); z-index: 44;
     display: flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 999px;
@@ -1177,14 +1176,6 @@
     color: #d1fae5; font-size: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56);
     backdrop-filter: blur(16px);
   }
-  .tw-progress-pill {
-    position: fixed; top: var(--tools-top); right: 16px; z-index: 36; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 999px;
-    background: rgba(12, 20, 36, 0.9); border: 1px solid rgba(56, 189, 248, 0.55);
-    color: #bae6fd; font-size: 11.5px; font-weight: 600;
-    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48); backdrop-filter: blur(16px);
-  }
-  .tw-progress-pill:hover { border-color: rgba(125, 211, 252, 0.9); color: #f0f9ff; }
   .parts-dock {
     position: fixed; left: var(--panel-left); top: var(--tools-top); z-index: 35; width: 352px;
     max-height: var(--tools-height);
@@ -1223,42 +1214,6 @@
     display: inline-block; padding: 1px 5px; border-radius: 5px; font-family: var(--mono);
     font-size: 10px; background: rgba(99, 102, 241, 0.28); color: #c7d2fe;
   }
-
-  /* Visual Task-Mode Wizard Modal */
-  .tw-cards-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
-  @media (max-width: 640px) { .tw-cards-grid { grid-template-columns: 1fr; } }
-  .tw-card {
-    cursor: pointer; text-align: left; display: flex; flex-direction: column; gap: 5px;
-    padding: 10px 12px; border-radius: 11px;
-    background: rgba(15, 23, 42, 0.62); border: 1px solid rgba(148, 163, 184, 0.22);
-    color: var(--ink-2); transition: border-color 0.15s ease, background 0.15s ease;
-  }
-  .tw-card:hover { border-color: rgba(56, 189, 248, 0.58); background: rgba(30, 41, 59, 0.78); }
-  .tw-card.active { border-color: rgba(56, 189, 248, 0.85); background: rgba(56, 189, 248, 0.14); color: #f8fafc; }
-  .tw-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; color: #f8fafc; }
-  .tw-card-badge {
-    font-family: var(--mono); font-size: 9.5px; padding: 2px 6px; border-radius: 999px;
-    background: rgba(99, 102, 241, 0.24); border: 1px solid rgba(129, 140, 248, 0.42); color: #c7d2fe;
-  }
-  .tw-card-desc { font-size: 11px; color: var(--ink-3); line-height: 1.45; }
-  .tw-detail-box {
-    display: flex; flex-direction: column; gap: 9px; padding: 11px 12px; border-radius: 11px;
-    background: rgba(0, 0, 0, 0.34); border: 1px solid rgba(148, 163, 184, 0.2);
-  }
-  .tw-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-  .tw-detail-title { font-size: 12.5px; font-weight: 700; color: #e0f2fe; }
-  .tw-detail-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
-  .tw-step-list { display: flex; flex-direction: column; gap: 6px; }
-  .tw-step-row {
-    display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 9px;
-    background: rgba(15, 23, 42, 0.56); border: 1px solid rgba(148, 163, 184, 0.16);
-  }
-  .tw-step-row.done { border-color: rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.08); }
-  .tw-step-row input[type="checkbox"] { width: 15px; height: 15px; accent-color: #34d399; cursor: pointer; flex-shrink: 0; }
-  .tw-step-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .tw-step-title { font-size: 11.5px; font-weight: 600; color: #f1f5f9; }
-  .tw-step-row.done .tw-step-title { text-decoration: line-through; color: #a7f3d0; }
-  .tw-step-desc { font-size: 10.5px; color: #94a3b8; line-height: 1.4; }
 
   /* First-Run Async Atlas Loading Pill */
   .atlas-loading-banner {
@@ -1317,29 +1272,6 @@
   #btnMoreTools[aria-expanded="true"], #btnMoreTools:hover {
     background: rgba(255, 255, 255, 0.11);
     border-color: rgba(255, 255, 255, 0.16);
-  }
-
-  /* Task Wizard Local Parameterized Generator */
-  .tw-local-gen {
-    display: flex; flex-direction: column; gap: 9px;
-    padding: 11px 12px; border-radius: 12px; margin-bottom: 10px;
-    background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(56, 189, 248, 0.10));
-    border: 1px solid rgba(52, 211, 153, 0.36);
-  }
-  .tw-local-gen-head { display: flex; flex-direction: column; gap: 2px; }
-  .tw-local-gen-head strong { font-size: 12px; color: #a7f3d0; }
-  .tw-local-gen-head span { font-size: 10.5px; color: #cbd5e1; }
-  .tw-local-gen-grid { display: grid; grid-template-columns: 1.5fr 1fr 0.7fr; gap: 7px; }
-  .tw-gen-lbl { display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #94a3b8; }
-  .tw-gen-lbl select {
-    padding: 5px 7px; border-radius: 7px; font-size: 11.5px; color: #f8fafc;
-    background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.28);
-  }
-  .tw-local-gen-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between; }
-  .tw-gen-chk { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #e2e8f0; cursor: pointer; }
-  .tw-local-gen-stat {
-    font-size: 11px; color: #86efac; padding: 6px 8px; border-radius: 7px;
-    background: rgba(15, 23, 42, 0.56); border: 1px solid rgba(52, 211, 153, 0.26);
   }
 
   /* Crash Recovery Banner */
@@ -1547,11 +1479,11 @@
   }
   :is(input, select, textarea) { accent-color: var(--accent); }
   :is(.btn, .rail-btn, .mini-btn, .chip, .new-wf-btn, .brush-tab, .brush-tool-btn, .studio-tab, .zone-btn,
-      .tw-card, .tw-step-row, .export-opt, .decision-card, .onboard-step-pill, .onboard-prog-item) {
+      .export-opt, .decision-card, .onboard-step-pill, .onboard-prog-item) {
     transition: background-color var(--motion-fast), color var(--motion-fast), border-color var(--motion-fast),
                 box-shadow var(--motion-fast), scale var(--motion-fast) var(--ease-out);
   }
-  :is(.btn, .mini-btn, .chip, .new-wf-btn, .brush-tab, .zone-btn, .tw-card):active:not(:disabled) { scale: .97; }
+  :is(.btn, .mini-btn, .chip, .new-wf-btn, .brush-tab, .zone-btn):active:not(:disabled) { scale: .97; }
   .btn:active { transform: none; }
   .rail-toggle .ui-ico, #btnMoreTools .ui-ico, #btnToggleManualJarPanel .ui-ico {
     transition: transform var(--motion-panel) var(--ease-out);
@@ -1571,9 +1503,9 @@
   :is(.pin-card, .brush-dock, .parts-dock, .arch-dock, .import-card, .mapart-card, .export-menu,
       .lib-save-box, .lib-place-hud, .measure-hud, .variant-compare-bar, .mapart-mats).open,
   :is(.studio-preview, .studio-progress-box, .studio-hist-banner, .studio-kf-box).show,
-  .mask-box[open] > .mask-body, .tw-step-list, .tw-local-gen-stat,
+  .mask-box[open] > .mask-body,
   :is(.onboard-panel, .decision-tray, .decision-tray-pill, .atlas-loading-banner, .crash-recovery-banner,
-      .tw-progress-pill, .part-isolate-pill):not([hidden]),
+      .part-isolate-pill):not([hidden]),
   :is([id^="brushPanel"], [id^="archPanel"], [id^="planPanel"]) {
     animation: revealPanel var(--motion-panel) var(--ease-out);
   }
@@ -1616,8 +1548,6 @@
     .topbar .btn { width: 30px; }
     .studio-modal { padding: 12px; }
     .studio-head > div { flex-wrap: wrap; }
-    .tw-local-gen-grid { grid-template-columns: 1fr 1fr; }
-    .tw-gen-lbl:first-child { grid-column: 1 / -1; }
     .onboard-stepper { gap: 3px; }
     .onboard-step-pill { padding: 5px; gap: 3px; }
     .decision-cards, .decision-cards.grid-2 { grid-template-columns: 1fr; }

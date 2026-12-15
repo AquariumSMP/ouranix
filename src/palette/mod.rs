@@ -1096,15 +1096,28 @@ impl Palette {
         let shape = classify_shape(base, full);
 
         // 1. BlockEntityRenderer vanilla families (`*_bed`, `chest`/`ender_chest`/`*_copper_chest`,
-        //    `*_sign`/`*_wall_sign`, `*_hanging_sign`/`*_wall_hanging_sign`) have no JSON `elements` in
-        //    Mojang's client JAR — build authentic 3D geometry backed by runtime-extracted entity textures!
-        if matches!(
+        //    `*_sign`/`*_wall_sign`, `*_hanging_sign`/`*_wall_hanging_sign`).
+        //    In MC 26.3+, beds & signs ship official JSON block models with real `elements` in `client.jar`;
+        //    prefer those compiled JSON models whenever present in `vanilla_models.blocks`, and fall back
+        //    to runtime-extracted entity textures / clean-room 3D builders for MC 1.20.1–1.21.11 (BER-only)
+        //    and for chests (which remain BER-rendered across all versions).
+        let use_jar_json_for_bed_or_sign = matches!(
             shape,
-            BlockShape::Bed
-                | BlockShape::ChestLike
-                | BlockShape::Sign { .. }
-                | BlockShape::HangingSign { .. }
-        ) {
+            BlockShape::Bed | BlockShape::Sign { .. } | BlockShape::HangingSign { .. }
+        ) && self
+            .vanilla_models
+            .as_ref()
+            .is_some_and(|vm| vm.blocks.contains_key(base));
+
+        if !use_jar_json_for_bed_or_sign
+            && matches!(
+                shape,
+                BlockShape::Bed
+                    | BlockShape::ChestLike
+                    | BlockShape::Sign { .. }
+                    | BlockShape::HangingSign { .. }
+            )
+        {
             let oak_planks_tile = self
                 .meta_blocks
                 .get("oak_planks")

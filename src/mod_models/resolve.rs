@@ -31,6 +31,17 @@ pub(super) fn deref_tex(
     Some(format!("{}:{}", tns, tp))
 }
 
+/// Extract a texture resource location string from either a classic JSON string (`"block/stone"`)
+/// or an MC 26.3+ texture descriptor object (`{"sprite": "block/glass", "force_translucent": true}`).
+#[inline]
+fn extract_texture_spec(v: &Value) -> Option<&str> {
+    v.as_str().or_else(|| {
+        v.as_object()
+            .and_then(|o| o.get("sprite"))
+            .and_then(|s| s.as_str())
+    })
+}
+
 pub(super) fn parse_elements_array(
     arr: &[Value],
     merged_tex: &HashMap<String, String>,
@@ -51,6 +62,23 @@ pub(super) fn parse_elements_array(
             .get("rotation")
             .and_then(|rv| rv.as_object())
             .and_then(|ro| {
+                let origin = parse_vec3_16(ro.get("origin"), [0.5, 0.5, 0.5]);
+                let rescale = ro.get("rescale").and_then(|v| v.as_bool()).unwrap_or(false);
+                if ro.get("x").is_some() || ro.get("y").is_some() || ro.get("z").is_some() {
+                    let rx = ro.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                    let ry = ro.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                    let rz = ro.get("z").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                    if rx.abs() < 1e-3 && ry.abs() < 1e-3 && rz.abs() < 1e-3 {
+                        return None;
+                    }
+                    return Some(RawElemRot {
+                        origin,
+                        axis: 1,
+                        angle_deg: 0.0,
+                        rescale,
+                        euler_deg: Some([rx, ry, rz]),
+                    });
+                }
                 let angle_deg = ro.get("angle").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
                 if angle_deg.abs() < 1e-3 {
                     return None;
@@ -60,13 +88,12 @@ pub(super) fn parse_elements_array(
                     "z" | "Z" => 2u8,
                     _ => 1u8,
                 };
-                let origin = parse_vec3_16(ro.get("origin"), [0.5, 0.5, 0.5]);
-                let rescale = ro.get("rescale").and_then(|v| v.as_bool()).unwrap_or(false);
                 Some(RawElemRot {
                     origin,
                     axis,
                     angle_deg,
                     rescale,
+                    euler_deg: None,
                 })
             });
 
@@ -358,12 +385,14 @@ pub(super) fn synthesize_vanilla_parent_elements(
                 axis: 1,
                 angle_deg: 45.0,
                 rescale: true,
+                euler_deg: None,
             });
             let r2 = Some(RawElemRot {
                 origin: [0.5, 0.5, 0.5],
                 axis: 1,
                 angle_deg: -45.0,
                 rescale: true,
+                euler_deg: None,
             });
             push(
                 [0.8, 0.0, 8.0],
@@ -594,6 +623,7 @@ pub(super) fn synthesize_vanilla_parent_elements(
                 axis: 2,
                 angle_deg: -22.5,
                 rescale: false,
+                euler_deg: None,
             });
             push([-1.0, 3.5, 7.0], [1.0, 13.5, 9.0], r, all6("#torch", false));
         }
@@ -709,7 +739,7 @@ pub fn resolve_raw_model(
 
         if let Some(txs) = mval.get("textures").and_then(|v| v.as_object()) {
             for (k, v) in txs {
-                if let Some(vs) = v.as_str() {
+                if let Some(vs) = extract_texture_spec(v) {
                     merged_tex
                         .entry(k.clone())
                         .or_insert_with(|| vs.to_string());
@@ -753,7 +783,7 @@ pub fn resolve_raw_model(
             let mut child_tex = merged_tex.clone();
             if let Some(txs) = child.get("textures").and_then(|v| v.as_object()) {
                 for (k, v) in txs {
-                    if let Some(vs) = v.as_str() {
+                    if let Some(vs) = extract_texture_spec(v) {
                         child_tex.insert(k.clone(), vs.to_string());
                     }
                 }
@@ -842,7 +872,7 @@ pub(super) fn resolve_raw_model_with_overrides(
         };
         if let Some(txs) = mval.get("textures").and_then(|v| v.as_object()) {
             for (k, v) in txs {
-                if let Some(vs) = v.as_str() {
+                if let Some(vs) = extract_texture_spec(v) {
                     merged_tex
                         .entry(k.clone())
                         .or_insert_with(|| vs.to_string());

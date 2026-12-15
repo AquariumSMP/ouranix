@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { initClientJarModal } from '/js/client_jar_modal.js';
 import { initPartsHistoryPanel } from '/js/parts_history_panel.js';
-import { initTaskWizard } from '/js/task_wizard.js';
 function optionalElement(id, tag) {
     const el = document.getElementById(id);
     return el instanceof HTMLElement && el.localName === tag ? el : null;
@@ -7038,34 +7037,6 @@ async function selectOrRefreshWorkflow(worldId) {
     else
         refreshWorldAfterMutation();
 }
-const wizardActions = {
-    toggleArchDock,
-    togglePartsDock: partsHistoryCtl.togglePartsDock,
-    toggleClipDock,
-    toggleAuditDock,
-    openPlanModal,
-    toggleLibCard,
-    toggleVanillaMode,
-    toggleImportCard,
-    togglePinMode,
-    toggleVariantDock,
-    toggleModCard,
-    toggleMeasureMode,
-    toggleBrushMode,
-    openStudioModal,
-};
-initTaskWizard({
-    showToast,
-    getViewingWorldId: () => viewingWorldId,
-    openStudioAction: action => {
-        if (Object.hasOwn(wizardActions, action))
-            wizardActions[action]();
-    },
-    onWizardGenerated: async (worldId) => {
-        await selectOrRefreshWorkflow(worldId);
-        await partsHistoryCtl.refresh();
-    },
-});
 function applyDeTagPreset(el) {
     const inp = optionalElement('deTag', 'input');
     if (inp && el)

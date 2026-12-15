@@ -149,7 +149,6 @@ function testCrossModuleGlobalGuards() {
   const guardedCrossHooks = [
     'checkClientJarFallback',
     'refreshPartsAndHistory',
-    'openTaskWizardModal',
     'openClientJarModal',
     'closeClientJarModal',
   ];
@@ -222,7 +221,7 @@ function testUiBindingsAndI18nRuntimeSmoke() {
   const listeners = new Map();
   const docEl = createMockElement('html');
   const body = createMockElement('body');
-  const textNode = { nodeType: 3, nodeValue: '任务向导', parentElement: body };
+  const textNode = { nodeType: 3, nodeValue: '渲染工坊', parentElement: body };
   body.childNodes.push(textNode);
 
   const mockDocument = {
@@ -331,17 +330,17 @@ function testUiBindingsAndI18nRuntimeSmoke() {
 
   sandbox.window.OuranixI18n.setLang('en');
   assert.equal(sandbox.window.OuranixI18n.getLang(), 'en');
-  const translated = sandbox.window.OuranixI18n.t('任务向导');
+  const translated = sandbox.window.OuranixI18n.t('渲染工坊');
   assert.ok(
     translated && !/[\u3400-\u9fff]/.test(translated),
-    `Expected English translation for '任务向导', got: ${translated}`
+    `Expected English translation for '渲染工坊', got: ${translated}`
   );
   assert.equal(textNode.nodeValue, translated, 'DOM text node must translate on setLang("en")');
 
   sandbox.window.OuranixI18n.toggle();
   assert.equal(sandbox.window.OuranixI18n.getLang(), 'zh');
-  assert.equal(textNode.nodeValue, '任务向导', 'DOM text node must restore original ZH text on toggle()');
-  assert.equal(sandbox.window.OuranixI18n.t('任务向导'), '任务向导');
+  assert.equal(textNode.nodeValue, '渲染工坊', 'DOM text node must restore original ZH text on toggle()');
+  assert.equal(sandbox.window.OuranixI18n.t('渲染工坊'), '渲染工坊');
   assert.equal(langEvents, 2, 'Expected 2 ouranix:langchange events');
 
   // Ensure registered action callback can still be called cleanly

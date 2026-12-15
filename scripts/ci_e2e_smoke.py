@@ -49,7 +49,7 @@ def http_get(url: str) -> tuple[int, dict[str, str], bytes]:
 def verify_embedded_scripts(base_url: str) -> int:
     js_dir = ROOT / "web" / "js"
     names = sorted(script.relative_to(js_dir).as_posix() for script in js_dir.rglob("*.js"))
-    required = {"ui_bindings.js", "manual.js", "studio.js", "client_jar_modal.js", "parts_history_panel.js", "task_wizard.js", "i18n.js", "i18n_en.js"}
+    required = {"ui_bindings.js", "manual.js", "studio.js", "client_jar_modal.js", "parts_history_panel.js", "i18n.js", "i18n_en.js"}
     missing = required.difference(names)
     assert not missing, f"Missing frontend entry points: {sorted(missing)}"
     for name in names:
@@ -367,7 +367,7 @@ def main() -> int:
             assert ch_nd_code == 200 and "application/x-ndjson" in ch_nd_hdr.get("content-type", ""), ch_nd_hdr
             assert len(ch_nd_body.decode("utf-8").strip().splitlines()) >= 1
 
-            # 5e. Stage B E2E: hall_box(preset="livable") + 5-min interactive tutorial (load -> change_roof -> open_window -> export)
+            # 5e. Stage B E2E: hall_box(preset="livable") + litematic export
             liv_r = mcp_post(
                 f"http://127.0.0.1:{http_port}/mcp?world=ci_livable",
                 {
@@ -381,16 +381,8 @@ def main() -> int:
             assert liv_r.get("isError") is not True, liv_r
             liv_sc = liv_r.get("structuredContent") or json.loads(liv_r["content"][0]["text"])
             assert "defaults_applied" in json.dumps(liv_sc, ensure_ascii=False), liv_sc
-
-            tut_init = mcp_post(f"http://127.0.0.1:{http_port}/api/wizard/tutorial", {"create_new_world": True})
-            assert tut_init.get("ok") is True and tut_init["report"]["blocking_defects"] == 0, tut_init
-            tut_wid = tut_init["world_id"]
-            tut_s1 = mcp_post(f"http://127.0.0.1:{http_port}/api/wizard/tutorial_step", {"world_id": tut_wid, "step": "change_roof"})
-            assert tut_s1.get("ok") is True and tut_s1["report"]["blocking_defects"] == 0, tut_s1
-            tut_s2 = mcp_post(f"http://127.0.0.1:{http_port}/api/wizard/tutorial_step", {"world_id": tut_wid, "step": "open_window"})
-            assert tut_s2.get("ok") is True and tut_s2["report"]["blocking_defects"] == 0, tut_s2
-            tut_exp = mcp_post(f"http://127.0.0.1:{http_port}/api/export_litematic", {"world_id": tut_wid, "name": "ci_tutorial_teahouse"})
-            assert "litematic" in tut_exp and tut_exp["litematic"]["size_kb"] > 0, tut_exp
+            liv_exp = mcp_post(f"http://127.0.0.1:{http_port}/api/export_litematic", {"world_id": "ci_livable", "name": "ci_livable_house"})
+            assert "litematic" in liv_exp and liv_exp["litematic"]["size_kb"] > 0, liv_exp
 
             # 5f. Stage B CLI E2E: `ouranix connect --agent later --smoke` (0-GPU, 0-client-JAR, <=60s, 0 blocking defects)
             smoke_data_dir = work_dir / "connect_smoke_data"

@@ -413,9 +413,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/recovery", get(api_get_crash_recovery))
         .route("/api/recovery/restore", post(api_apply_crash_recovery))
         .route("/api/recovery/dismiss", post(api_dismiss_crash_recovery))
-        .route("/api/wizard/generate", post(api_wizard_generate))
-        .route("/api/wizard/tutorial", post(api_wizard_tutorial))
-        .route("/api/wizard/tutorial_step", post(api_wizard_tutorial_step))
         .route(
             "/api/terrain/heightmap",
             post(api_terrain_heightmap).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),

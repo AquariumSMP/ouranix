@@ -66,7 +66,6 @@ mod tests {
                 "js/parts_history_panel.js",
                 "application/javascript; charset=utf-8",
             ),
-            ("js/task_wizard.js", "application/javascript; charset=utf-8"),
             (
                 "vendor/three.module.min.js",
                 "application/javascript; charset=utf-8",

@@ -1579,7 +1579,11 @@ fn test_real_mojang_jar_debug_world_blocks() {
         vm.blocks.len() > 900,
         "expected >900 compiled vanilla blocks"
     );
-    assert!(vm.entity_tiles.len() > 80, "expected >80 entity tiles");
+    assert!(
+        vm.entity_tiles.len() >= 30,
+        "expected >=30 entity tiles (chests/redstone_off, plus bed/signs on <=1.21.11), got {}",
+        vm.entity_tiles.len()
+    );
 
     let mut pal = Palette::from_loaded_atlas(loaded);
     let sb = pal.get_or_insert("stone_bricks");
@@ -1763,11 +1767,51 @@ fn test_real_mojang_jar_debug_world_blocks() {
         sb_c / cnt.max(1)
     );
 
+    // Also verify beds never fall back to wool + protruding pillow, redstone_wire never falls back to redstone_block,
+    // and double chests use distinct left/right tiles with correct +X / -X extension!
+    let rb_id = pal.get_or_insert("redstone_block");
+    let rs0_id =
+        pal.get_or_insert("redstone_wire[north=side,south=up,east=none,west=none,power=0]");
+    let bed_h_id = pal.get_or_insert("brown_bed[part=head,facing=north]");
+    let ch_l_id = pal.get_or_insert("chest[facing=north,type=left]");
+    let ch_r_id = pal.get_or_insert("chest[facing=north,type=right]");
+    let rb_tile = pal.vis(rb_id).top_tile;
+    let rs0_vis = pal.vis(rs0_id);
+    assert_ne!(
+        rs0_vis.top_tile, rb_tile,
+        "redstone_wire must NOT fall back to redstone_block carpet!"
+    );
+    let bed_h_bm = pal.vis(bed_h_id).baked_model.as_ref().unwrap();
+    for b in &bed_h_bm.boxes {
+        assert!(
+            b.bmax[1] <= 9.05 / 16.0,
+            "bed must not have protruding pillow above y=9/16, got {}",
+            b.bmax[1]
+        );
+    }
+    let ch_l_bm = pal.vis(ch_l_id).baked_model.as_ref().unwrap();
+    let ch_r_bm = pal.vis(ch_r_id).baked_model.as_ref().unwrap();
+    assert!(
+        (ch_l_bm.boxes[0].bmax[0] - 1.0).abs() < 1e-4
+            && !ch_l_bm.boxes[0].faces[crate::mod_models::FACE_EAST].present,
+        "chest[facing=north,type=left] must extend to +X=1.0 with open east seam"
+    );
+    assert!(
+        ch_r_bm.boxes[0].bmin[0].abs() < 1e-4
+            && !ch_r_bm.boxes[0].faces[crate::mod_models::FACE_WEST].present,
+        "chest[facing=north,type=right] must extend to -X=0.0 with open west seam"
+    );
+    assert_ne!(
+        ch_l_bm.boxes[0].faces[crate::mod_models::FACE_NORTH].tile,
+        ch_r_bm.boxes[0].faces[crate::mod_models::FACE_NORTH].tile,
+        "left vs right double chests must use distinct normal_left/normal_right front tiles"
+    );
+
     // Also mesh all these blocks into a chunk via cached load (`World::new_with_auto_mc_jar`) to verify cache hit + 0 mesher panics!
     let mut world = crate::world::World::new_with_auto_mc_jar(&tmp_assets, false);
     assert!(
         world.palette.vanilla_models.is_some(),
-        "second load must hit .vanilla_models_v1.json disk cache"
+        "second load must hit .vanilla_models_v2.json disk cache"
     );
     for (i, &(spec, _)) in cases.iter().enumerate() {
         let id = world.palette.get_or_insert(spec);
@@ -1781,5 +1825,449 @@ fn test_real_mojang_jar_debug_world_blocks() {
         "meshed Debug World chunk must have geometry"
     );
 
+    // Optional visual verification render when OURANIX_TEST_RENDER_OUT is set
+    if let Ok(out_path) = std::env::var("OURANIX_TEST_RENDER_OUT") {
+        let mut sw = crate::world::World::new_with_auto_mc_jar(&tmp_assets, false);
+        let floor = sw.palette.get_or_insert("smooth_quartz");
+        for x in -1..=14 {
+            for z in -1..=10 {
+                sw.set_id(x, 63, z, floor);
+            }
+        }
+        // Row z=0..1: Paired beds (brown, light_blue, magenta, red) + isolated head & foot
+        for (i, col) in ["brown", "light_blue", "magenta", "red"].iter().enumerate() {
+            let x = (i * 2) as i32;
+            let h = sw
+                .palette
+                .get_or_insert(&format!("{}_bed[facing=north,part=head]", col));
+            let f = sw
+                .palette
+                .get_or_insert(&format!("{}_bed[facing=north,part=foot]", col));
+            sw.set_id(x, 64, 0, h);
+            sw.set_id(x, 64, 1, f);
+        }
+        // Isolated head & foot rotated east/south
+        let ih = sw.palette.get_or_insert("brown_bed[facing=east,part=head]");
+        let ifo = sw
+            .palette
+            .get_or_insert("light_blue_bed[facing=west,part=foot]");
+        sw.set_id(10, 64, 0, ih);
+        sw.set_id(12, 64, 0, ifo);
+
+        // Row z=4: Chests — single, paired double (left at x=2, right at x=3 facing=north),
+        // paired double facing=south (right at x=5, left at x=6), isolated left/right, ender, copper
+        let cs = sw.palette.get_or_insert("chest[facing=south,type=single]");
+        sw.set_id(0, 64, 4, cs);
+        let cl_s = sw.palette.get_or_insert("chest[facing=south,type=left]");
+        let cr_s = sw.palette.get_or_insert("chest[facing=south,type=right]");
+        // For facing=south, left connects to WEST (-X), right connects to EAST (+X) -> right at x=2, left at x=3!
+        sw.set_id(2, 64, 4, cr_s);
+        sw.set_id(3, 64, 4, cl_s);
+        // Isolated left & right facing south (like Debug World)
+        sw.set_id(5, 64, 4, cl_s);
+        sw.set_id(7, 64, 4, cr_s);
+        let ce = sw.palette.get_or_insert("ender_chest[facing=south]");
+        sw.set_id(9, 64, 4, ce);
+        let cw = sw
+            .palette
+            .get_or_insert("chest[facing=south,type=single,waterlogged=true]");
+        sw.set_id(11, 64, 4, cw);
+
+        // Row z=7: Redstone wire (power=0, power=15, dot/line/cross/up) + Signs + Hanging Signs + Glass Panes
+        let rs0 = sw
+            .palette
+            .get_or_insert("redstone_wire[north=none,south=none,east=none,west=none,power=0]");
+        let rs15 = sw
+            .palette
+            .get_or_insert("redstone_wire[north=side,south=side,east=side,west=side,power=15]");
+        let rsu = sw
+            .palette
+            .get_or_insert("redstone_wire[north=up,south=side,east=none,west=none,power=15]");
+        sw.set_id(0, 64, 7, rs0);
+        sw.set_id(2, 64, 7, rs15);
+        sw.set_id(4, 64, 7, rsu);
+        let sg = sw.palette.get_or_insert("oak_sign[rotation=0]");
+        let hsg = sw
+            .palette
+            .get_or_insert("cherry_hanging_sign[attached=false,rotation=3]");
+        let whsg = sw
+            .palette
+            .get_or_insert("oak_wall_hanging_sign[facing=south]");
+        sw.set_id(6, 64, 7, sg);
+        sw.set_id(8, 64, 7, hsg);
+        sw.set_id(10, 64, 7, whsg);
+        let gp1 = sw
+            .palette
+            .get_or_insert("glass_pane[north=true,east=false,south=false,west=false]");
+        let gp4 = sw
+            .palette
+            .get_or_insert("purple_stained_glass_pane[north=true,east=true,south=true,west=true]");
+        sw.set_id(12, 64, 7, gp1);
+        sw.set_id(13, 64, 7, gp4);
+
+        let view = crate::raycast::CameraView {
+            cam: [6.5, 71.5, 13.5],
+            look_at: [6.5, 64.2, 3.5],
+            fov_deg: 52.0,
+            width: 1024,
+            height: 640,
+            max_dist: 64.0,
+            time_of_day: "day",
+            clip_y: None,
+        };
+        let png = crate::raycast::render_camera_png(&sw, &view);
+        std::fs::write(&out_path, &png).unwrap();
+    }
+
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_chest_double_left_right_bed_uv_and_mc263_syntax() {
+    use image::codecs::png::PngEncoder;
+    use image::{ColorType, ImageEncoder, Rgba, RgbaImage};
+    use std::io::Write;
+    use zip::ZipWriter;
+    use zip::write::SimpleFileOptions;
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "ouranix_chest_bed_263_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let tmp_assets = tmp_dir.join("assets");
+    let tmp_jars = tmp_dir.join("client_jars");
+    std::fs::create_dir_all(&tmp_assets).unwrap();
+    std::fs::create_dir_all(&tmp_jars).unwrap();
+    let src_meta = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/atlas_meta.json");
+    std::fs::copy(&src_meta, tmp_assets.join("atlas_meta.json")).unwrap();
+
+    let encode_rgba_im = |im: &RgbaImage| -> Vec<u8> {
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(
+                im.as_raw(),
+                im.width(),
+                im.height(),
+                ColorType::Rgba8.into(),
+            )
+            .unwrap();
+        png
+    };
+    let make_solid_png = |rgba: [u8; 4]| -> Vec<u8> {
+        let im = RgbaImage::from_pixel(16, 16, Rgba(rgba));
+        encode_rgba_im(&im)
+    };
+
+    // Build color-coded 64x64 chest sheets:
+    // - normal.png: top_box1 (dark inner) = [20,10,5], top_box2 (bright outer) = [210,160,70], front = [180,120,40]
+    let mut normal_im = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 0]));
+    for y in 0..14 {
+        for x in 14..28 {
+            normal_im.put_pixel(x, y, Rgba([20, 10, 5, 255]));
+        }
+        for x in 28..42 {
+            normal_im.put_pixel(x, y, Rgba([210, 160, 70, 255]));
+        }
+    }
+    for y in 14..19 {
+        for x in 0..56 {
+            normal_im.put_pixel(x, y, Rgba([180, 120, 40, 255]));
+        }
+    }
+    for y in 33..43 {
+        for x in 0..56 {
+            normal_im.put_pixel(x, y, Rgba([170, 115, 38, 255]));
+        }
+    }
+    for y in 1..5 {
+        for x in 1..3 {
+            normal_im.put_pixel(x, y, Rgba([200, 200, 200, 255]));
+        }
+    }
+
+    // normal_left.png: x=0..14 transparent on lid/base; outer side at x=29..43 = [150,90,30]; front = [190,130,50]; back = [160,100,45]
+    let mut left_im = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 0]));
+    for y in 0..14 {
+        for x in 29..44 {
+            left_im.put_pixel(x, y, Rgba([215, 165, 75, 255]));
+        }
+    }
+    for y in (14..19).chain(33..43) {
+        for x in 14..29 {
+            left_im.put_pixel(x, y, Rgba([190, 130, 50, 255]));
+        }
+        for x in 29..43 {
+            left_im.put_pixel(x, y, Rgba([150, 90, 30, 255]));
+        }
+        for x in 43..58 {
+            left_im.put_pixel(x, y, Rgba([160, 100, 45, 255]));
+        }
+    }
+    for y in 1..5 {
+        left_im.put_pixel(1, y, Rgba([210, 210, 210, 255]));
+    }
+
+    // normal_right.png: x=29..43 transparent; outer side at x=0..14 = [140,85,25]; front = [185,125,55]; back = [155,95,40]
+    let mut right_im = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 0]));
+    for y in 0..14 {
+        for x in 29..44 {
+            right_im.put_pixel(x, y, Rgba([205, 155, 65, 255]));
+        }
+    }
+    for y in (14..19).chain(33..43) {
+        for x in 0..14 {
+            right_im.put_pixel(x, y, Rgba([140, 85, 25, 255]));
+        }
+        for x in 14..29 {
+            right_im.put_pixel(x, y, Rgba([185, 125, 55, 255]));
+        }
+        for x in 43..58 {
+            right_im.put_pixel(x, y, Rgba([155, 95, 40, 255]));
+        }
+    }
+    for y in 1..5 {
+        right_im.put_pixel(1, y, Rgba([205, 205, 205, 255]));
+    }
+
+    // Color-coded 64x64 Mojang entity bed/brown.png:
+    // - Head side (0..6, 6..22): x=0..2 oak wood [180,140,80], x=2..6 y=6..14 white pillow [245,245,245], y=14..22 brown blanket [110,60,30]
+    // - Head end (6..22, 0..6): y=0..2 oak wood [180,140,80], y=2..6 white headboard [245,245,245]
+    // - Foot end (22..38, 22..28): y=22..24 oak wood [180,140,80], y=24..28 brown blanket [110,60,30]
+    let mut bed_im = RgbaImage::from_pixel(64, 64, Rgba([110, 60, 30, 255]));
+    for y in 6..22 {
+        for x in 0..2 {
+            bed_im.put_pixel(x, y, Rgba([180, 140, 80, 255]));
+        }
+        for x in 2..6 {
+            let c = if y < 14 {
+                [245, 245, 245, 255]
+            } else {
+                [110, 60, 30, 255]
+            };
+            bed_im.put_pixel(x, y, Rgba(c));
+        }
+    }
+    for x in 6..22 {
+        for y in 0..2 {
+            bed_im.put_pixel(x, y, Rgba([180, 140, 80, 255]));
+        }
+        for y in 2..6 {
+            bed_im.put_pixel(x, y, Rgba([245, 245, 245, 255]));
+        }
+    }
+    for x in 22..38 {
+        for y in 22..24 {
+            bed_im.put_pixel(x, y, Rgba([180, 140, 80, 255]));
+        }
+        for y in 24..28 {
+            bed_im.put_pixel(x, y, Rgba([110, 60, 30, 255]));
+        }
+    }
+
+    let meta_json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&src_meta).unwrap()).unwrap();
+    let jar_path = tmp_jars.join("synthetic_263.jar");
+    {
+        let f = std::fs::File::create(&jar_path).unwrap();
+        let mut zw = ZipWriter::new(f);
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let mut add = |name: &str, data: &[u8]| {
+            zw.start_file(name, opts).unwrap();
+            zw.write_all(data).unwrap();
+        };
+        let fill_png = make_solid_png([128, 128, 128, 255]);
+        add("assets/minecraft/textures/block/stone.png", &fill_png);
+        add("assets/minecraft/textures/block/oak_planks.png", &fill_png);
+        let mut added = 2usize;
+        for (k, v) in meta_json["blocks"].as_object().unwrap() {
+            if added >= 120 {
+                break;
+            }
+            if k == "stone" || k == "oak_planks" {
+                continue;
+            }
+            if v["top"] == v["side"]
+                && v["side"] == v["bottom"]
+                && !k.ends_with("_stairs")
+                && !k.ends_with("_slab")
+                && !k.ends_with("_wall")
+                && !k.ends_with("_fence")
+                && !k.ends_with("_gate")
+                && !k.ends_with("_button")
+                && !k.ends_with("_pressure_plate")
+                && !k.ends_with("_carpet")
+                && !k.ends_with("_pane")
+            {
+                add(
+                    &format!("assets/minecraft/textures/block/{}.png", k),
+                    &fill_png,
+                );
+                added += 1;
+            }
+        }
+        add(
+            "assets/minecraft/textures/block/redstone_dust_dot.png",
+            &make_solid_png([255, 255, 255, 255]),
+        );
+        add(
+            "assets/minecraft/textures/block/oak_hanging_sign.png",
+            &make_solid_png([160, 120, 70, 255]),
+        );
+        add(
+            "assets/minecraft/textures/entity/chest/normal.png",
+            &encode_rgba_im(&normal_im),
+        );
+        add(
+            "assets/minecraft/textures/entity/chest/normal_left.png",
+            &encode_rgba_im(&left_im),
+        );
+        add(
+            "assets/minecraft/textures/entity/chest/normal_right.png",
+            &encode_rgba_im(&right_im),
+        );
+        add(
+            "assets/minecraft/textures/entity/bed/brown.png",
+            &encode_rgba_im(&bed_im),
+        );
+        // MC 26.3 object-valued texture spec (`{"sprite": "...", "force_translucent": true}`)!
+        add(
+            "assets/minecraft/blockstates/redstone_wire.json",
+            br##"{"variants":{"":{"model":"minecraft:block/redstone_dust_dot"}}}"##,
+        );
+        add(
+            "assets/minecraft/models/block/redstone_dust_dot.json",
+            br##"{"textures":{"line":{"sprite":"block/redstone_dust_dot","force_translucent":true}},"elements":[{"from":[0,0.25,0],"to":[16,0.25,16],"faces":{"up":{"uv":[0,0,16,16],"texture":"#line"}}}]}"##,
+        );
+        // MC 26.3 Euler element rotation (`{"x": 180, "y": -67.5, "z": -180, "origin": [8, 0, 8]}`)!
+        add(
+            "assets/minecraft/blockstates/oak_hanging_sign.json",
+            br##"{"variants":{"":{"model":"minecraft:block/oak_hanging_sign_rot_3"}}}"##,
+        );
+        add(
+            "assets/minecraft/models/block/oak_hanging_sign_rot_3.json",
+            br##"{"textures":{"all":"minecraft:block/oak_hanging_sign"},"elements":[{"from":[3,11,11.5],"to":[6,15,11.5],"rotation":{"x":180,"y":-67.5,"z":-180,"origin":[8,0,8]},"faces":{"north":{"uv":[0,0,16,16],"texture":"#all"}}}]}"##,
+        );
+        zw.finish().unwrap();
+    }
+
+    let loaded = crate::base_atlas::load_or_synthesize_base_atlas_ex(&tmp_assets, false);
+    let vm = loaded
+        .vanilla_models
+        .as_ref()
+        .expect("synthetic 26.3 jar must compile VanillaJarModels");
+    assert!(
+        vm.blocks.contains_key("redstone_wire"),
+        "MC 26.3 object texture spec `{{sprite: ...}}` must compile redstone_wire!"
+    );
+    assert!(
+        vm.blocks.contains_key("oak_hanging_sign"),
+        "MC 26.3 JSON hanging sign must compile into vm.blocks!"
+    );
+
+    // Verify chest top uses bright outer lid `top_box2` [210,160,70], NOT dark inner lid [20,10,5]
+    let top_t = vm.entity_tiles["chest_normal_top"] as usize;
+    assert_eq!(
+        &loaded.base_tiles[top_t][0..3],
+        &[210, 160, 70],
+        "chest top must come from outer lid top_box2, not dark underside top_box1!"
+    );
+
+    // Verify bed_brown_sides has white pillow at TOP-LEFT (row 0, col 0) and oak wood at BOTTOM (row 5, col 0)!
+    let sides_t = vm.entity_tiles["bed_brown_sides"] as usize;
+    assert_eq!(
+        &loaded.base_tiles[sides_t][0..3],
+        &[245, 245, 245],
+        "bed head side top-north pixel must be white pillow!"
+    );
+    assert_eq!(
+        &loaded.base_tiles[sides_t][(5 * 16) * 4..(5 * 16) * 4 + 3],
+        &[180, 140, 80],
+        "bed head side bottom pixel (row 5) must be oak wood base, NOT upside-down!"
+    );
+    // Verify bed_brown_ends has white headboard at TOP (row 0) and oak wood at BOTTOM (row 5)!
+    let ends_t = vm.entity_tiles["bed_brown_ends"] as usize;
+    assert_eq!(
+        &loaded.base_tiles[ends_t][0..3],
+        &[245, 245, 245],
+        "bed headboard top row must be white!"
+    );
+    assert_eq!(
+        &loaded.base_tiles[ends_t][(5 * 16) * 4..(5 * 16) * 4 + 3],
+        &[180, 140, 80],
+        "bed headboard bottom row must be oak wood!"
+    );
+
+    let mut pal = Palette::from_loaded_atlas(loaded);
+    // Verify bed FACE_EAST flips U so pillow stays aligned to North (-Z) on both sides
+    let bed_h = pal.get_or_insert("brown_bed[facing=north,part=head]");
+    let bed_bm = pal.vis(bed_h).baked_model.as_ref().unwrap();
+    let west_uv = bed_bm.boxes[0].faces[crate::mod_models::FACE_WEST].uv;
+    let east_uv = bed_bm.boxes[0].faces[crate::mod_models::FACE_EAST].uv;
+    assert!(
+        west_uv[0] < west_uv[2] && east_uv[0] > east_uv[2],
+        "bed FACE_WEST ({:?}) and FACE_EAST ({:?}) must mirror U so pillow stays on North end!",
+        west_uv,
+        east_uv
+    );
+
+    // Verify double chest left/right swap fix, seam omission, and distinct left/right tiles!
+    let ch_l = pal.get_or_insert("chest[facing=north,type=left]");
+    let ch_r = pal.get_or_insert("chest[facing=north,type=right]");
+    let bm_l = pal.vis(ch_l).baked_model.as_ref().unwrap();
+    let bm_r = pal.vis(ch_r).baked_model.as_ref().unwrap();
+    assert!(
+        (bm_l.boxes[0].bmin[0] - 1.0 / 16.0).abs() < 1e-4
+            && (bm_l.boxes[0].bmax[0] - 1.0).abs() < 1e-4,
+        "type=left must occupy x=[1/16..1.0]"
+    );
+    assert!(
+        (bm_l.boxes[1].bmin[0] - 15.0 / 16.0).abs() < 1e-4
+            && (bm_l.boxes[1].bmax[0] - 1.0).abs() < 1e-4,
+        "type=left half-latch must occupy x=[15/16..1.0]"
+    );
+    assert!(!bm_l.boxes[0].faces[crate::mod_models::FACE_EAST].present);
+    assert!(bm_l.boxes[0].faces[crate::mod_models::FACE_WEST].present);
+
+    assert!(
+        bm_r.boxes[0].bmin[0].abs() < 1e-4 && (bm_r.boxes[0].bmax[0] - 15.0 / 16.0).abs() < 1e-4,
+        "type=right must occupy x=[0.0..15/16]"
+    );
+    assert!(
+        bm_r.boxes[1].bmin[0].abs() < 1e-4 && (bm_r.boxes[1].bmax[0] - 1.0 / 16.0).abs() < 1e-4,
+        "type=right half-latch must occupy x=[0.0..1/16]"
+    );
+    assert!(!bm_r.boxes[0].faces[crate::mod_models::FACE_WEST].present);
+    assert!(bm_r.boxes[0].faces[crate::mod_models::FACE_EAST].present);
+
+    // Verify MC 26.3 JSON hanging sign prefers vm.blocks (1 Euler-rotated box, NOT 6 entity boxes!)
+    let hsg = pal.get_or_insert("oak_hanging_sign");
+    let hsg_bm = pal.vis(hsg).baked_model.as_ref().unwrap();
+    assert_eq!(
+        hsg_bm.boxes.len(),
+        1,
+        "when client.jar provides JSON hanging sign model (MC 26.3+), prefer JSON model!"
+    );
+    assert!(
+        hsg_bm.boxes[0].has_rot && (hsg_bm.boxes[0].rot[1][1] - 1.0).abs() < 1e-4,
+        "Euler (180, -67.5, -180) must compose to pure Y rotation (rot[1][1]=1.0), got {:?}",
+        hsg_bm.boxes[0].rot
+    );
+
+    // Also verify pure clean-room bed fallback (no client.jar) has flush mattress (<= 9/16) with oak wooden base!
+    let mut cr_pal = Palette::load_with_auto_mc_jar(&tmp_assets, false);
+    cr_pal.vanilla_models = None;
+    let cr_bed = cr_pal.get_or_insert("brown_bed[facing=north,part=head]");
+    let cr_bm = cr_pal.vis(cr_bed).baked_model.as_ref().unwrap();
+    for b in &cr_bm.boxes {
+        assert!(
+            b.bmax[1] <= 9.0 / 16.0 + 1e-4,
+            "clean-room bed fallback must keep flush top <= 9/16, got {}",
+            b.bmax[1]
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
 }

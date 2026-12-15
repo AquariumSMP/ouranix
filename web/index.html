@@ -368,7 +368,6 @@
 
   <div class="cluster">
     <button class="btn" id="btnLangToggle" data-i18n-skip="1" title="切换界面语言为英文 (Switch UI to English)" aria-label="Switch to English" data-click="toggleStudioLanguage"><svg class="ui-ico" aria-hidden="true"><use href="#ico-globe"/></svg> <span id="btnLangToggleText">EN</span></button>
-    <button class="btn" id="btnTaskWizard" title="轻量级可视化任务模式向导（单体精建 / 建筑群规划 / 存档导入精装 / 参考图复刻）" data-click="openTaskWizardModal" aria-label="任务向导"><svg class="ui-ico" aria-hidden="true"><use href="#ico-sparkles"/></svg><span class="top-label">任务向导</span></button>
     <button class="btn icon-btn" id="btnManual" title="打开内嵌 Ore UI 使用手册（51 工具速查 / 提示词避坑 / 常用参数）" data-click="openUrl" data-click-args="[&quot;/manual&quot;,&quot;_blank&quot;]" aria-label="使用手册"><svg class="ui-ico" aria-hidden="true"><use href="#ico-book"/></svg></button>
     <button class="btn cinema" id="btnStudio" title="GPU 离线渲染工坊：晴雨雪/萤火虫 · 物理景深 · HDR辉光 · 关键帧运镜 · 竖屏+阶段字幕+BGM混流" data-click="openStudioModal" aria-label="渲染工坊"><svg class="ui-ico" aria-hidden="true"><use href="#ico-clapper"/></svg><span class="top-label">渲染工坊</span></button>
     <button class="btn icon-btn" id="btnSave" title="保存当前工作流快照" data-click="saveCurrentWorkflow" aria-label="保存当前工作流"><svg class="ui-ico" aria-hidden="true"><use href="#ico-save"/></svg></button>
@@ -1887,11 +1886,7 @@
   </div>
 </dialog>
 
-<!-- Active Task Wizard Compact Progress Pill & Part Isolation Banner -->
-<button class="tw-progress-pill" id="taskWizardProgressPill" data-click="openTaskWizardModal" title="点击打开任务模式向导与阶段清单" hidden>
-  <svg class="ui-ico" aria-hidden="true"><use href="#ico-sparkles"/></svg>
-  <span id="taskWizardProgressText">任务向导</span>
-</button>
+<!-- Part Isolation Banner -->
 <div class="part-isolate-pill" id="partIsolatePill" hidden>
   <span><svg class="ui-ico" aria-hidden="true"><use href="#ico-layers"/></svg> 正在 3D 隔离部件：<strong id="partIsolateLabel"></strong></span>
   <button class="mini-btn warn-primary" data-click="exitPartIsolation">退出隔离</button>
@@ -1922,28 +1917,6 @@
   </div>
   <div class="parts-list-box" id="snapshotsListBox"></div>
 </aside>
-
-<!-- Visual Task-Mode Wizard Modal (5 Out-of-the-Box Templates) -->
-<dialog class="studio-backdrop" id="taskWizardBackdrop" aria-labelledby="taskWizardDialogTitle" data-click="closeTaskWizardModal" data-self="1">
-  <div class="studio-modal" style="width:min(760px,95vw);border-color:rgba(56,189,248,0.42);">
-    <div class="studio-head">
-      <div class="studio-title" id="taskWizardDialogTitle" style="color:#bae6fd;">
-        <span><svg class="ui-ico" aria-hidden="true"><use href="#ico-sparkles"/></svg> 任务向导</span>
-        <span class="studio-pro-tag" style="background:linear-gradient(135deg,#38bdf8,#6366f1);">5 TEMPLATES</span>
-      </div>
-      <button class="mini-btn icon-btn" data-click="closeTaskWizardModal" aria-label="关闭任务向导" title="关闭任务向导" data-dismiss-dialog><svg class="ui-ico" aria-hidden="true"><use href="#ico-close"/></svg></button>
-    </div>
-    <div style="font-size:12px;color:var(--ink-2);line-height:1.55;">
-      选择创作目标，查看步骤、工具和起始提示词。
-    </div>
-    <div class="tw-cards-grid" id="taskWizardCards"></div>
-    <div class="tw-detail-box" id="taskWizardDetail"></div>
-    <div class="studio-foot" style="flex-wrap:wrap;gap:8px;">
-      <button class="mini-btn" data-click="clearActiveTaskWizard">重置向导进度</button>
-      <button class="btn primary" style="margin-left:auto;" data-click="closeTaskWizardModal">开始创作</button>
-    </div>
-  </div>
-</dialog>
 
 <!-- Optional EULA-Gated Resource Onboarding & Client JAR Modal -->
 <dialog class="studio-backdrop" id="clientJarBackdrop" aria-labelledby="clientJarDialogTitle">
@@ -2219,7 +2192,7 @@
   <div class="empty-message">
     <svg class="ui-ico" aria-hidden="true"><use href="#ico-vanilla"/></svg>
     <h2>视口已就绪</h2>
-    <p>在已连接的 AI 客户端中下达建造指令，或打开任务向导开始创作。</p>
+    <p>在已连接的 AI 客户端中下达建造指令，或导入已有存档/投影开始创作。</p>
   </div>
 </div>
 

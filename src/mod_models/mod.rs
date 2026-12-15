@@ -28,6 +28,9 @@ pub struct RawElemRot {
     pub axis: u8,         // 0=x, 1=y, 2=z
     pub angle_deg: f32,
     pub rescale: bool,
+    /// Optional MC 26.3+ Euler-angle rotation `[rx, ry, rz]` in degrees (`R_z(rz) * R_y(ry) * R_x(rx)`).
+    #[serde(default)]
+    pub euler_deg: Option<[f32; 3]>,
 }
 
 #[derive(Debug, Clone)]

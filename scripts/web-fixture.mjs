@@ -74,32 +74,6 @@ export async function startFixture() {
       const url = new URL(req.url());
       if (manual && url.href.startsWith(local)) return route.continue();
       if (!manual && url.origin === origin && req.method() === 'POST') {
-        if (url.pathname === '/api/wizard/tutorial') {
-          return route.fulfill({
-            json: {
-              ok: true,
-              world_id: 'tutorial_fixture',
-              report: {
-                summary: '已载入教程茶坊',
-                non_air_blocks: 1200,
-                parts_count: 5,
-                defect_budget_summary: '0 项阻断 / 0 项建议',
-              },
-            },
-          });
-        }
-        if (url.pathname === '/api/wizard/tutorial_step') {
-          return route.fulfill({
-            json: {
-              ok: true,
-              world_id: 'tutorial_fixture',
-              report: {
-                summary: '步骤完成',
-                defect_budget_summary: '0 项阻断 / 0 项建议',
-              },
-            },
-          });
-        }
         if (/^\/api\/workflows\/[^/]+\/select$/.test(url.pathname)) {
           return route.fulfill({ json: { ok: true } });
         }

@@ -96,7 +96,7 @@ python bench/verify.py your_build.litematic
 
 “降低启动摩擦”与“明确核心受众”并不矛盾：
 
-- **开箱体验已收口**：现在解压便携包后直接双击 `ouranix.exe`（macOS 双击 `ouranix`）即可启动服务并自动打开 3D Studio；不接 AI 也能直接点顶栏「任务向导」试跑样板建筑、本地 `.jar` 贴图通过弹窗引导导入，接入 AI 客户端也只需一条 `./ouranix connect`。
+- **开箱体验已收口**：现在解压便携包后直接双击 `ouranix.exe`（macOS 双击 `ouranix`）即可启动服务并自动打开 3D Studio；本地 `.jar` 贴图通过弹窗引导导入，接入 AI 客户端也只需一条 `./ouranix connect`（加 `--smoke` 可顺手跑一份本地样板房冒烟自检）。
 - **核心设计仍面向工程工作流**：Ouranix 把复杂度花在确定性编译、物理审计、原子回滚、配方回放与原存档 `.mca` 安全写回上，默认假设使用者会结合外部 MCP 客户端（Codex / Claude Code / Cursor 等）或脚本通道工作，并非面向休闲玩家的一键消费级聊天造房应用。
 
 如果你的主要诉求是零配置网页生成、桌面端纯手工交互编辑，或直接在游戏内边玩边建，可以参考 README 中的[生态与选型参考](../README.zh-CN.md#%E7%94%9F%E6%80%81%E4%B8%8E%E9%80%89%E5%9E%8B%E5%8F%82%E8%80%83)（如 [`BuilderMCP`](https://github.com/IAFEnvoy/BuilderMCP)、[`SmartBuilder`](https://github.com/xuebogod-lab/smartbuilder)、[`梦绘`](https://github.com/chaijiaxiugou/menghuigit)、[`Archivox`](https://github.com/ariamather/Archivox)、[`像素景构`](https://pixelbuilder.cn/) 等），按实际工作流选择最顺手的工具。

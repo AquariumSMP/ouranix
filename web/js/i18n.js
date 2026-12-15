@@ -7,7 +7,7 @@
  * - Resolution precedence: `?lang=en|zh` query param -> `localStorage.ouranix_lang` -> `navigator.language`.
  * - Lossless live `中文 ⇄ EN` switching without page reload via WeakMap original-text/attr caches.
  * - Guarded microtask-batched MutationObserver so dynamic modals, WebSocket logs, toasts,
- *   Decision Tray cards, Task Wizard, Parts & History panel, and Manual tabs translate automatically.
+ *   Decision Tray cards, Parts & History panel, and Manual tabs translate automatically.
  */
 (function () {
     'use strict';

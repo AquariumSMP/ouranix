@@ -37,7 +37,7 @@
 
 **更新已有安装**：若 `ouranix --help` 尚未列出 `update`，请先手动安装一次带此命令的版本。之后先停止运行中的 Ouranix，再在安装目录运行 `./ouranix update`（Windows PowerShell：`.\ouranix.exe update`）。有新版时输入 `Y`，程序会下载上游发布包、校验 SHA-256 并替换可执行文件；直接回车或输入 `N` 则取消。工程和配置不会被覆盖。
 
-内嵌 3D 视口运行在 **`http://127.0.0.1:7860/`**（顶栏可切 **EN / 中文**；内置技术手册 `/manual`、错误码说明 `/manual#errors`；不启动引擎也可下载后双击浏览器直接阅读独立单文件人类保姆手册 [`docs/manual.html`](docs/manual.html)），支持实时看 Agent 施工、多分支方案对比和 3D 标点返修；暂时不接 AI 也可以点顶栏「任务向导」直接跑一份样板建筑测试渲染和导出。本地没找到 Minecraft 客户端 `.jar` 时会弹可选的 EULA 提取引导，跳过则直接使用净室程序化贴图。
+内嵌 3D 视口运行在 **`http://127.0.0.1:7860/`**（顶栏可切 **EN / 中文**；内置技术手册 `/manual`、错误码说明 `/manual#errors`；不启动引擎也可下载后双击浏览器直接阅读独立单文件人类保姆手册 [`docs/manual.html`](docs/manual.html)），支持实时看 Agent 施工、多分支方案对比和 3D 标点返修。本地没找到 Minecraft 客户端 `.jar` 时会弹可选的 EULA 提取引导，跳过则直接使用净室程序化贴图。
 
 > **渲染架构与大世界基准说明**：体素编辑、区块网格化、结构审计与 NBT 导出均运行于多核原生 Rust CPU；实时 3D 视口是内嵌 **Three.js WebGL2**；`wgpu` 仅跑 4 条离线/计算管线（离线光线追踪拍照、俯视小地图、宏观地形生成与水力侵蚀，加 `--no-gpu` 仍 100% 完整可用）。[`BENCHMARK.md`](BENCHMARK.md) 中的 1M / 10M 方块基准（[`examples/large_world_benchmark.json`](examples/large_world_benchmark.json)）是在 **32 核 / 128 GB 内存 / RTX 5090** 工作站手动实测（10M 不进 CI），普通笔记本上不要按该工作站耗时预期。
 
@@ -156,13 +156,13 @@ ouranix serve --allow-remote --auth-token "your-strong-random-secret"
 
 ### 极简前端视口（Ouranix Studio）
 
-前端坚持**画布优先、克制留白**：不堆砌传统编辑器的厚重侧边栏与多排工具条，而是将所有操作收束为顶部 3 组轻量化悬浮胶囊（工程与 MC 版本切换、时间/渲染模式滑条、中英切换/向导/渲染工坊/导出）与左侧可折叠单列图标栏；工作流管理、GPU 状态与各主流客户端 MCP 一键复制按需浮层展开，日常漫游与实景审查时几乎无界面遮挡，把绝大多数画面空间留给建筑本身。
+前端坚持**画布优先、克制留白**：不堆砌传统编辑器的厚重侧边栏与多排工具条，而是将所有操作收束为顶部 3 组轻量化悬浮胶囊（工程与 MC 版本切换、时间/渲染模式/移速滑条、中英切换/渲染工坊/导出）与左侧可折叠单列图标栏；工作流管理、GPU 状态与各主流客户端 MCP 一键复制按需浮层展开，日常漫游与实景审查时几乎无界面遮挡，把绝大多数画面空间留给建筑本身。
 
 | 空画布默认视口与悬浮工作流 / MCP 接入卡片 | 实景巡检视口（样例场景鸣谢 `@yizhi9jiyan9`） |
 | --- | --- |
 | ![Ouranix Studio 极简默认视口与 MCP 浮窗](docs/images/studio_ui_overview.webp) | ![Ouranix Studio 实景大场景巡检视口](docs/images/studio_ui_scene_yizhi9jiyan9.webp) |
 
-- **双语 3D Studio 与多分支选稿**：单二进制内嵌 Three.js WebGL2 视口，启动后异步提取本机 `.jar` 贴图；Studio 和离线手册都支持 **中文 / EN** 切换、4 套本地参数化向导、崩溃恢复以及 `ouranix_design_choice`（服务端按建筑轴采 2–4 稿出图，在 Studio 右下角用 `1–4` 键对比并原子提交）。
+- **双语 3D Studio 与多分支选稿**：单二进制内嵌 Three.js WebGL2 视口，启动后异步提取本机 `.jar` 贴图；Studio 和离线手册都支持 **中文 / EN** 切换、崩溃恢复以及 `ouranix_design_choice`（服务端按建筑轴采 2–4 稿出图，在 Studio 右下角用 `1–4` 键对比并原子提交）。
 - **可编程几何内核与参数化图元**：33 种参数化建筑原语（`ouranix_build_structure`）与可编程 Rhai 几何内核（`ouranix_eval_sculpt`）并存；强模型可直接调用 `mirror_x/z/xz`、`radial_set`、`repeat_linear`、`bezier3`、`bezier_tube`、`polygon_fill`、`revolve`、`hollow_revolve`、`loft_y`、SDF 原语 `sd_*` 与平滑融合 `smin`/`smax`（支持 `part_id` / `replace_part` / `auto_resolve`）自由建模，不受预设图元边界约束。
 - **物理审计、自动修复与 Studio 一次性令牌人工复核**：内置 `audit_craft`（支持 `physical_only=true` 只检物理底线、屏蔽风格代理建议）与 `ouranix_fix` 自动修浮空簇、重力无支撑、屋顶漏洞和封死房间；遇到疑似误杀时，模型须先完成多视图 PNG 自查再调用 `ouranix_inspect_region(mode="appeal_audit")` 上报，由人工在 Ouranix Studio 点击批准签发绑定 `(decision_id, world.revision)` 的一次性 `approval_token` 后方可兑现豁免（严禁 Agent 自批，且任何体素修改即刻失效）。导出文件还可交给独立校验脚本 [`bench/verify.py`](bench/verify.py) 与 20 题 L3 双盲投票站（`scripts/blind_eval_web.py`）复核。
 - **多格式导出与配方回放**：支持 Java 存档 `.zip`（含原存档 `.mca` 备份写回与 `session.lock` 检查）、`Litematica v6/v7`、`.schem`、`.schematic`、`.glb`、离线 3D 展厅 `.html`、逐层说明书 `.html`、生存 BOM 以及 `.recipe.json` 确定性回放。

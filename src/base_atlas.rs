@@ -1130,7 +1130,7 @@ pub fn scan_client_jars_dir(dir: &Path) -> Option<PathBuf> {
         .find(|cand| jar_contains_vanilla_block_textures(cand))
 }
 
-const ATLAS_EXTRACTOR_VERSION: &str = "v5";
+const ATLAS_EXTRACTOR_VERSION: &str = "v6";
 
 fn jar_stamp_with_sha(path: &Path, sha256_hex: &str) -> String {
     let meta = fs::metadata(path).ok();

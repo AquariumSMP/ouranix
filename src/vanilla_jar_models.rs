@@ -26,8 +26,8 @@ use crate::resource_pack::{
     apply_tint_rgba, avg_opaque_rgb, is_nearly_grayscale, resample_tile_rgba,
 };
 
-pub const VANILLA_MODELS_SCHEMA_VERSION: u32 = 1;
-pub const VANILLA_MODELS_CACHE_FILE: &str = ".vanilla_models_v1.json";
+pub const VANILLA_MODELS_SCHEMA_VERSION: u32 = 2;
+pub const VANILLA_MODELS_CACHE_FILE: &str = ".vanilla_models_v2.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VanillaCompiledBlock {
@@ -268,8 +268,67 @@ fn blit_region(
     }
 }
 
-fn rotate90_cw(img: &RgbaImage) -> RgbaImage {
-    image::imageops::rotate90(img)
+/// Transpose a Mojang 6×16 vertical bed side strip (`x=0..6` = bottom oak wood -> top blanket,
+/// `y=0..16` = north -> south) into a 16×6 upright horizontal strip (`dx=0..16` = north -> south,
+/// `dy=0..6` = top blanket/pillow -> bottom 2px oak wood base).
+fn bed_side_to_upright(img: &RgbaImage) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    let mut out = RgbaImage::new(h, w);
+    for sy in 0..h {
+        for sx in 0..w {
+            let dx = sy;
+            let dy = w - 1 - sx;
+            out.put_pixel(dx, dy, *img.get_pixel(sx, sy));
+        }
+    }
+    out
+}
+
+/// Crop a sub-region `[x, y, w, h]`, flip it vertically, and nearest-resize into a 16×16 tile.
+fn crop_flip_v_resize_16(img: &RgbaImage, x: u32, y: u32, w: u32, h: u32) -> [u8; 1024] {
+    let (iw, ih) = img.dimensions();
+    if iw == 0 || ih == 0 || x >= iw || y >= ih {
+        return [0u8; 1024];
+    }
+    let cw = w.min(iw - x).max(1);
+    let ch = h.min(ih - y).max(1);
+    let cropped = image::imageops::crop_imm(img, x, y, cw, ch).to_image();
+    let flipped = image::imageops::flip_vertical(&cropped);
+    let resized = if cw == 16 && ch == 16 {
+        flipped
+    } else {
+        image::imageops::resize(&flipped, 16, 16, FilterType::Nearest)
+    };
+    vec_to_tile1024(&resized.into_raw())
+}
+
+/// Crop a sub-UV rectangle `[u0, v0, u1, v1]` (normalized 0..1) from an HD (`>=32px`) square
+/// vanilla texture (e.g. MC 26.3's 32×32 `*_sign.png` / `*_hanging_sign.png`) into a dedicated
+/// 16×16 tile, returning `(tile_1024, remapped_uv)` with flip directions preserved.
+fn crop_hd_vanilla_sub_uv(img: &RgbaImage, uv: [f32; 4]) -> Option<([u8; 1024], [f32; 4])> {
+    let (w, h) = img.dimensions();
+    if w < 32 || h < 32 {
+        return None;
+    }
+    let u_min = uv[0].min(uv[2]).clamp(0.0, 1.0);
+    let u_max = uv[0].max(uv[2]).clamp(0.0, 1.0);
+    let v_min = uv[1].min(uv[3]).clamp(0.0, 1.0);
+    let v_max = uv[1].max(uv[3]).clamp(0.0, 1.0);
+    if (u_max - u_min) >= 0.99 && (v_max - v_min) >= 0.99 {
+        return None;
+    }
+    let x0 = ((u_min * w as f32).round() as u32).min(w.saturating_sub(1));
+    let x1 = ((u_max * w as f32).round() as u32).clamp(x0 + 1, w);
+    let y0 = ((v_min * h as f32).round() as u32).min(h.saturating_sub(1));
+    let y1 = ((v_max * h as f32).round() as u32).clamp(y0 + 1, h);
+    let tile = crop_resize_16(img, x0, y0, x1 - x0, y1 - y0);
+    let new_uv = [
+        if uv[0] <= uv[2] { 0.0 } else { 1.0 },
+        if uv[1] <= uv[3] { 0.0 } else { 1.0 },
+        if uv[0] <= uv[2] { 1.0 } else { 0.0 },
+        if uv[1] <= uv[3] { 1.0 } else { 0.0 },
+    ];
+    Some((tile, new_uv))
 }
 
 fn sample_colormap_rgb(bytes: &[u8], fallback: [u8; 3]) -> [u8; 3] {
@@ -420,346 +479,436 @@ pub fn extract_vanilla_jar_models_and_tiles(
         existing_tile_by_pixels.entry(*t).or_insert(idx as u16);
     }
 
-    let mut alloc_tile = |tile: [u8; 1024]| -> u16 {
-        if let Some(&existing) = existing_tile_by_pixels.get(&tile) {
-            return existing;
+    fn alloc_tile_dedup(
+        base_tiles: &mut Vec<[u8; 1024]>,
+        existing: &mut HashMap<[u8; 1024], u16>,
+        tile: [u8; 1024],
+    ) -> u16 {
+        if let Some(&idx) = existing.get(&tile) {
+            return idx;
         }
         let idx = base_tiles.len().min(u16::MAX as usize) as u16;
         if (idx as usize) == base_tiles.len() {
             base_tiles.push(tile);
-            existing_tile_by_pixels.insert(tile, idx);
+            existing.insert(tile, idx);
         }
         idx
-    };
+    }
 
-    // Pre-decode `redstone_dust_overlay` (if present) so we can composite it cleanly onto redstone dust
-    // textures and eliminate coplanar Z-fighting at 1/32 quantization.
-    let rs_overlay_rgba: Option<Vec<u8>> =
-        raw_block_tex.get("redstone_dust_overlay").and_then(|b| {
-            crate::io_guard::decode_image_texture(b)
-                .ok()
-                .map(|im| resample_tile_rgba(&im.to_rgba8(), 16))
-        });
-
-    // Decode & allocate all vanilla block textures deterministically (sorted keys)
     let mut tex_stem_to_tile: HashMap<String, u16> = HashMap::with_capacity(raw_block_tex.len());
+    let mut hd_block_imgs: HashMap<String, RgbaImage> = HashMap::new();
     let mut entity_tiles: HashMap<String, u16> = HashMap::new();
-    let mut sorted_stems: Vec<&String> = raw_block_tex.keys().collect();
-    sorted_stems.sort();
 
-    for stem in sorted_stems {
-        let Some(bytes) = raw_block_tex.get(stem) else {
-            continue;
+    {
+        let mut alloc_tile = |tile: [u8; 1024]| -> u16 {
+            alloc_tile_dedup(base_tiles, &mut existing_tile_by_pixels, tile)
         };
-        let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes) else {
-            continue;
-        };
-        let mut rgba = resample_tile_rgba(&dyn_im.to_rgba8(), 16);
 
-        if is_tinted_leaf_stem(stem) && is_nearly_grayscale(&rgba) {
-            apply_tint_rgba(&mut rgba, foliage_tint);
-        } else if is_tinted_grass_stem(stem) && is_nearly_grayscale(&rgba) {
-            apply_tint_rgba(&mut rgba, grass_tint);
-        } else if matches!(
-            stem.as_str(),
-            "water_still" | "water_flow" | "water_overlay"
-        ) && is_nearly_grayscale(&rgba)
-        {
-            apply_tint_rgba(&mut rgba, [63, 118, 228]);
-        } else if matches!(
-            stem.as_str(),
-            "redstone_dust_dot" | "redstone_dust_line0" | "redstone_dust_line1"
-        ) {
-            let mut off_rgba = rgba.clone();
-            apply_tint_rgba(&mut off_rgba, [78, 4, 4]);
-            if let Some(ref ov) = rs_overlay_rgba {
-                composite_alpha_over(&mut off_rgba, ov);
+        // Pre-decode `redstone_dust_overlay` (if present) so we can composite it cleanly onto redstone dust
+        // textures and eliminate coplanar Z-fighting at 1/32 quantization.
+        let rs_overlay_rgba: Option<Vec<u8>> =
+            raw_block_tex.get("redstone_dust_overlay").and_then(|b| {
+                crate::io_guard::decode_image_texture(b)
+                    .ok()
+                    .map(|im| resample_tile_rgba(&im.to_rgba8(), 16))
+            });
+
+        // Decode & allocate all vanilla block textures deterministically (sorted keys)
+        let mut sorted_stems: Vec<&String> = raw_block_tex.keys().collect();
+        sorted_stems.sort();
+
+        for stem in sorted_stems {
+            let Some(bytes) = raw_block_tex.get(stem) else {
+                continue;
+            };
+            let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes) else {
+                continue;
+            };
+            let decoded_rgba = dyn_im.to_rgba8();
+            let (dw, dh) = decoded_rgba.dimensions();
+            if dw >= 32 && dw == dh {
+                hd_block_imgs.insert(format!("minecraft:block/{}", stem), decoded_rgba.clone());
             }
-            let off_t = alloc_tile(vec_to_tile1024(&off_rgba));
-            entity_tiles.insert(format!("{}_off", stem), off_t);
+            let mut rgba = resample_tile_rgba(&decoded_rgba, 16);
 
-            apply_tint_rgba(&mut rgba, [232, 26, 12]);
-            if let Some(ref ov) = rs_overlay_rgba {
-                composite_alpha_over(&mut rgba, ov);
+            if is_tinted_leaf_stem(stem) && is_nearly_grayscale(&rgba) {
+                apply_tint_rgba(&mut rgba, foliage_tint);
+            } else if is_tinted_grass_stem(stem) && is_nearly_grayscale(&rgba) {
+                apply_tint_rgba(&mut rgba, grass_tint);
+            } else if matches!(
+                stem.as_str(),
+                "water_still" | "water_flow" | "water_overlay"
+            ) && is_nearly_grayscale(&rgba)
+            {
+                apply_tint_rgba(&mut rgba, [63, 118, 228]);
+            } else if matches!(
+                stem.as_str(),
+                "redstone_dust_dot" | "redstone_dust_line0" | "redstone_dust_line1"
+            ) {
+                let mut off_rgba = rgba.clone();
+                apply_tint_rgba(&mut off_rgba, [78, 4, 4]);
+                if let Some(ref ov) = rs_overlay_rgba {
+                    composite_alpha_over(&mut off_rgba, ov);
+                }
+                let off_t = alloc_tile(vec_to_tile1024(&off_rgba));
+                entity_tiles.insert(format!("{}_off", stem), off_t);
+
+                apply_tint_rgba(&mut rgba, [232, 26, 12]);
+                if let Some(ref ov) = rs_overlay_rgba {
+                    composite_alpha_over(&mut rgba, ov);
+                }
+            } else if matches!(stem.as_str(), "melon_stem" | "pumpkin_stem") {
+                apply_tint_rgba(&mut rgba, [120, 184, 52]);
+            } else if matches!(
+                stem.as_str(),
+                "attached_melon_stem" | "attached_pumpkin_stem"
+            ) {
+                apply_tint_rgba(&mut rgba, [208, 178, 48]);
             }
-        } else if matches!(stem.as_str(), "melon_stem" | "pumpkin_stem") {
-            apply_tint_rgba(&mut rgba, [120, 184, 52]);
-        } else if matches!(
-            stem.as_str(),
-            "attached_melon_stem" | "attached_pumpkin_stem"
-        ) {
-            apply_tint_rgba(&mut rgba, [208, 178, 48]);
+
+            let tidx = alloc_tile(vec_to_tile1024(&rgba));
+            tex_stem_to_tile.insert(format!("minecraft:block/{}", stem), tidx);
         }
 
-        let tidx = alloc_tile(vec_to_tile1024(&rgba));
-        tex_stem_to_tile.insert(format!("minecraft:block/{}", stem), tidx);
-    }
+        // Extract Entity Chest textures (`normal`, `normal_left`, `normal_right`, `trapped*`, `ender`, copper*)
+        let mut chest_keys: Vec<&String> = chest_pngs.keys().collect();
+        chest_keys.sort();
+        for kind in chest_keys {
+            let Some(bytes) = chest_pngs.get(kind) else {
+                continue;
+            };
+            let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes) else {
+                continue;
+            };
+            let img = dyn_im.to_rgba8();
+            let (iw, ih) = img.dimensions();
+            if iw < 64 || ih < 64 {
+                continue;
+            }
+            let sx = iw / 64;
+            let sy = ih / 64;
+            let is_left = kind.ends_with("_left");
+            let is_right = kind.ends_with("_right");
+            let w_px: u32 = if is_left || is_right { 15 } else { 14 };
 
-    // Extract Entity Chest textures (`normal`, `trapped`, `ender`, copper variants)
-    let mut chest_keys: Vec<&String> = chest_pngs.keys().collect();
-    chest_keys.sort();
-    for kind in chest_keys {
-        let Some(bytes) = chest_pngs.get(kind) else {
-            continue;
-        };
-        let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes) else {
-            continue;
-        };
-        let img = dyn_im.to_rgba8();
-        let (iw, ih) = img.dimensions();
-        if iw < 64 || ih < 64 {
-            continue;
+            // Outer top of lid (`top_box2` at x=14+w_px, y=0; `top_box1` at x=14 is the dark inner lid underside!)
+            let top_t = alloc_tile(crop_resize_16(
+                &img,
+                (14 + w_px) * sx,
+                0,
+                w_px * sx,
+                14 * sy,
+            ));
+            // Front: top 5px lid_front (14,14..14+w,19) + bottom 10px base_front (14,33..14+w,43)
+            let mut front_im = RgbaImage::new(16, 16);
+            blit_region(
+                &mut front_im,
+                &img,
+                14 * sx,
+                14 * sy,
+                w_px * sx,
+                5 * sy,
+                0,
+                0,
+                16,
+                6,
+            );
+            blit_region(
+                &mut front_im,
+                &img,
+                14 * sx,
+                33 * sy,
+                w_px * sx,
+                10 * sy,
+                0,
+                6,
+                16,
+                10,
+            );
+            let front_t = alloc_tile(vec_to_tile1024(&front_im.into_raw()));
+            // Back: top 5px lid_back (28+w,14..28+2w,19) + bottom 10px base_back (28+w,33..28+2w,43)
+            let mut back_im = RgbaImage::new(16, 16);
+            blit_region(
+                &mut back_im,
+                &img,
+                (28 + w_px) * sx,
+                14 * sy,
+                w_px * sx,
+                5 * sy,
+                0,
+                0,
+                16,
+                6,
+            );
+            blit_region(
+                &mut back_im,
+                &img,
+                (28 + w_px) * sx,
+                33 * sy,
+                w_px * sx,
+                10 * sy,
+                0,
+                6,
+                16,
+                10,
+            );
+            let back_t = alloc_tile(vec_to_tile1024(&back_im.into_raw()));
+            // Outer side: on `*_left` x=0..14 is transparent seam and opaque outer side is at x=14+w=29;
+            // on `single` & `*_right` opaque outer side is at x=0..14!
+            let side_x = if is_left { (14 + w_px) * sx } else { 0 };
+            let mut side_im = RgbaImage::new(16, 16);
+            blit_region(
+                &mut side_im,
+                &img,
+                side_x,
+                14 * sy,
+                14 * sx,
+                5 * sy,
+                0,
+                0,
+                16,
+                6,
+            );
+            blit_region(
+                &mut side_im,
+                &img,
+                side_x,
+                33 * sy,
+                14 * sx,
+                10 * sy,
+                0,
+                6,
+                16,
+                10,
+            );
+            let side_t = alloc_tile(vec_to_tile1024(&side_im.into_raw()));
+            // Latch: 1x4 opaque half-latch on `*_left`/`*_right`, 2x4 on `single` (flip vertically so bright highlight is on top!)
+            let latch_w = if is_left || is_right { sx } else { 2 * sx };
+            let latch_t = alloc_tile(crop_flip_v_resize_16(&img, sx, sy, latch_w, 4 * sy));
+            entity_tiles.insert(format!("chest_{}_top", kind), top_t);
+            entity_tiles.insert(format!("chest_{}_front", kind), front_t);
+            entity_tiles.insert(format!("chest_{}_back", kind), back_t);
+            entity_tiles.insert(format!("chest_{}_side", kind), side_t);
+            entity_tiles.insert(format!("chest_{}_latch", kind), latch_t);
         }
-        let sx = iw / 64;
-        let sy = ih / 64;
-        // Top of lid (14x14 at 14,0)
-        let top_t = alloc_tile(crop_resize_16(&img, 14 * sx, 0, 14 * sx, 14 * sy));
-        // Front: top 5px lid_front (14,14..28,19) + bottom 9px base_front (14,33..28,42)
-        let mut front_im = RgbaImage::new(16, 16);
-        blit_region(
-            &mut front_im,
-            &img,
-            14 * sx,
-            14 * sy,
-            14 * sx,
-            5 * sy,
-            0,
-            0,
-            16,
-            6,
-        );
-        blit_region(
-            &mut front_im,
-            &img,
-            14 * sx,
-            33 * sy,
-            14 * sx,
-            10 * sy,
-            0,
-            6,
-            16,
-            10,
-        );
-        let front_t = alloc_tile(vec_to_tile1024(&front_im.into_raw()));
-        // Side: top 5px lid_side (0,14..14,19) + bottom 10px base_side (0,33..14,43)
-        let mut side_im = RgbaImage::new(16, 16);
-        blit_region(&mut side_im, &img, 0, 14 * sy, 14 * sx, 5 * sy, 0, 0, 16, 6);
-        blit_region(
-            &mut side_im,
-            &img,
-            0,
-            33 * sy,
-            14 * sx,
-            10 * sy,
-            0,
-            6,
-            16,
-            10,
-        );
-        let side_t = alloc_tile(vec_to_tile1024(&side_im.into_raw()));
-        // Latch (2x4 at 1,1)
-        let latch_t = alloc_tile(crop_resize_16(&img, sx, sy, 2 * sx, 4 * sy));
-        entity_tiles.insert(format!("chest_{}_top", kind), top_t);
-        entity_tiles.insert(format!("chest_{}_front", kind), front_t);
-        entity_tiles.insert(format!("chest_{}_side", kind), side_t);
-        entity_tiles.insert(format!("chest_{}_latch", kind), latch_t);
-    }
 
-    // Extract Entity Bed textures (all 16 colors: head_top, foot_top, sides, ends)
-    let mut bed_keys: Vec<&String> = bed_pngs.keys().collect();
-    bed_keys.sort();
-    for color in bed_keys {
-        let Some(bytes) = bed_pngs.get(color) else {
-            continue;
-        };
-        let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes) else {
-            continue;
-        };
-        let img = dyn_im.to_rgba8();
-        let (iw, ih) = img.dimensions();
-        if iw < 64 || ih < 64 {
-            continue;
+        // Extract Entity Bed textures (MC 1.20.1–1.21.11 all 16 colors: head_top, foot_top, sides, ends, leg)
+        let mut bed_keys: Vec<&String> = bed_pngs.keys().collect();
+        bed_keys.sort();
+        for color in bed_keys {
+            let Some(bytes) = bed_pngs.get(color) else {
+                continue;
+            };
+            let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes) else {
+                continue;
+            };
+            let img = dyn_im.to_rgba8();
+            let (iw, ih) = img.dimensions();
+            if iw < 64 || ih < 64 {
+                continue;
+            }
+            let sx = iw / 64;
+            let sy = ih / 64;
+            let head_top = alloc_tile(crop_resize_16(&img, 6 * sx, 6 * sy, 16 * sx, 16 * sy));
+            let foot_top = alloc_tile(crop_resize_16(&img, 6 * sx, 28 * sy, 16 * sx, 16 * sy));
+            let wood_under = alloc_tile(crop_resize_16(&img, 28 * sx, 6 * sy, 16 * sx, 16 * sy));
+            let bed_leg = alloc_tile(crop_resize_16(&img, 50 * sx, 3 * sy, 3 * sx, 3 * sy));
+            // Upright horizontal bed sides: rows 0..6 = head side (top=pillow/blanket, bottom=2px oak wood, x=0..8=north pillow),
+            // rows 6..12 = foot side (top=blanket, bottom=2px oak wood).
+            let hs_crop = image::imageops::crop_imm(&img, 0, 6 * sy, 6 * sx, 16 * sy).to_image();
+            let hs_upright = bed_side_to_upright(&hs_crop);
+            let fs_crop = image::imageops::crop_imm(&img, 0, 28 * sy, 6 * sx, 16 * sy).to_image();
+            let fs_upright = bed_side_to_upright(&fs_crop);
+            let mut sides_im = RgbaImage::new(16, 16);
+            blit_region(
+                &mut sides_im,
+                &hs_upright,
+                0,
+                0,
+                hs_upright.width(),
+                hs_upright.height(),
+                0,
+                0,
+                16,
+                6,
+            );
+            blit_region(
+                &mut sides_im,
+                &fs_upright,
+                0,
+                0,
+                fs_upright.width(),
+                fs_upright.height(),
+                0,
+                6,
+                16,
+                6,
+            );
+            blit_region(
+                &mut sides_im,
+                &img,
+                50 * sx,
+                3 * sy,
+                3 * sx,
+                3 * sy,
+                0,
+                12,
+                16,
+                4,
+            );
+            let sides_t = alloc_tile(vec_to_tile1024(&sides_im.into_raw()));
+            // Upright ends: flip vertically so top 4px is headboard/blanket and bottom 2px is oak wood base!
+            let head_end_up = image::imageops::flip_vertical(
+                &image::imageops::crop_imm(&img, 6 * sx, 0, 16 * sx, 6 * sy).to_image(),
+            );
+            let foot_end_up = image::imageops::flip_vertical(
+                &image::imageops::crop_imm(&img, 22 * sx, 22 * sy, 16 * sx, 6 * sy).to_image(),
+            );
+            let mut ends_im = RgbaImage::new(16, 16);
+            blit_region(
+                &mut ends_im,
+                &head_end_up,
+                0,
+                0,
+                head_end_up.width(),
+                head_end_up.height(),
+                0,
+                0,
+                16,
+                6,
+            );
+            blit_region(
+                &mut ends_im,
+                &foot_end_up,
+                0,
+                0,
+                foot_end_up.width(),
+                foot_end_up.height(),
+                0,
+                6,
+                16,
+                6,
+            );
+            blit_region(
+                &mut ends_im,
+                &img,
+                50 * sx,
+                3 * sy,
+                3 * sx,
+                3 * sy,
+                0,
+                12,
+                16,
+                4,
+            );
+            let ends_t = alloc_tile(vec_to_tile1024(&ends_im.into_raw()));
+            entity_tiles.insert(format!("bed_{}_head_top", color), head_top);
+            entity_tiles.insert(format!("bed_{}_foot_top", color), foot_top);
+            entity_tiles.insert(format!("bed_{}_sides", color), sides_t);
+            entity_tiles.insert(format!("bed_{}_ends", color), ends_t);
+            entity_tiles
+                .entry("bed_wood_under".to_string())
+                .or_insert(wood_under);
+            entity_tiles.entry("bed_leg".to_string()).or_insert(bed_leg);
         }
-        let sx = iw / 64;
-        let sy = ih / 64;
-        let head_top = alloc_tile(crop_resize_16(&img, 6 * sx, 6 * sy, 16 * sx, 16 * sy));
-        let foot_top = alloc_tile(crop_resize_16(&img, 6 * sx, 28 * sy, 16 * sx, 16 * sy));
-        let wood_under = alloc_tile(crop_resize_16(&img, 28 * sx, 6 * sy, 16 * sx, 16 * sy));
-        // Pack head_side (0,6,6,16 rotated 90° -> 16x6) in rows 0..6, foot_side (0,28,6,16 rotated 90° -> 16x6) in rows 6..12
-        let hs_crop = image::imageops::crop_imm(&img, 0, 6 * sy, 6 * sx, 16 * sy).to_image();
-        let hs_rot = rotate90_cw(&hs_crop);
-        let fs_crop = image::imageops::crop_imm(&img, 0, 28 * sy, 6 * sx, 16 * sy).to_image();
-        let fs_rot = rotate90_cw(&fs_crop);
-        let mut sides_im = RgbaImage::new(16, 16);
-        blit_region(
-            &mut sides_im,
-            &hs_rot,
-            0,
-            0,
-            hs_rot.width(),
-            hs_rot.height(),
-            0,
-            0,
-            16,
-            6,
-        );
-        blit_region(
-            &mut sides_im,
-            &fs_rot,
-            0,
-            0,
-            fs_rot.width(),
-            fs_rot.height(),
-            0,
-            6,
-            16,
-            6,
-        );
-        blit_region(
-            &mut sides_im,
-            &img,
-            50 * sx,
-            3 * sy,
-            3 * sx,
-            3 * sy,
-            0,
-            12,
-            16,
-            4,
-        );
-        let sides_t = alloc_tile(vec_to_tile1024(&sides_im.into_raw()));
-        // Pack head_front (6,0,16,6) in rows 0..6, foot_end (22,22,16,6) in rows 6..12
-        let mut ends_im = RgbaImage::new(16, 16);
-        blit_region(&mut ends_im, &img, 6 * sx, 0, 16 * sx, 6 * sy, 0, 0, 16, 6);
-        blit_region(
-            &mut ends_im,
-            &img,
-            22 * sx,
-            22 * sy,
-            16 * sx,
-            6 * sy,
-            0,
-            6,
-            16,
-            6,
-        );
-        blit_region(
-            &mut ends_im,
-            &img,
-            50 * sx,
-            3 * sy,
-            3 * sx,
-            3 * sy,
-            0,
-            12,
-            16,
-            4,
-        );
-        let ends_t = alloc_tile(vec_to_tile1024(&ends_im.into_raw()));
-        entity_tiles.insert(format!("bed_{}_head_top", color), head_top);
-        entity_tiles.insert(format!("bed_{}_foot_top", color), foot_top);
-        entity_tiles.insert(format!("bed_{}_sides", color), sides_t);
-        entity_tiles.insert(format!("bed_{}_ends", color), ends_t);
-        entity_tiles
-            .entry("bed_wood_under".to_string())
-            .or_insert(wood_under);
-    }
 
-    // Extract Entity Sign textures (entity/signs/<wood>.png, 64x32)
-    let mut sign_keys: Vec<&String> = sign_pngs.keys().collect();
-    sign_keys.sort();
-    for wood in sign_keys {
-        let Some(bytes) = sign_pngs.get(wood) else {
-            continue;
-        };
-        let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes) else {
-            continue;
-        };
-        let img = dyn_im.to_rgba8();
-        let (iw, ih) = img.dimensions();
-        if iw < 64 || ih < 32 {
-            continue;
+        // Extract Entity Sign textures (entity/signs/<wood>.png, 64x32)
+        let mut sign_keys: Vec<&String> = sign_pngs.keys().collect();
+        sign_keys.sort();
+        for wood in sign_keys {
+            let Some(bytes) = sign_pngs.get(wood) else {
+                continue;
+            };
+            let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes) else {
+                continue;
+            };
+            let img = dyn_im.to_rgba8();
+            let (iw, ih) = img.dimensions();
+            if iw < 64 || ih < 32 {
+                continue;
+            }
+            let sx = iw / 64;
+            let sy = ih / 32;
+            let mut sim = RgbaImage::new(16, 16);
+            blit_region(
+                &mut sim,
+                &img,
+                2 * sx,
+                2 * sy,
+                24 * sx,
+                12 * sy,
+                0,
+                0,
+                16,
+                12,
+            );
+            blit_region(
+                &mut sim,
+                &img,
+                2 * sx,
+                16 * sy,
+                2 * sx,
+                14 * sy,
+                0,
+                12,
+                16,
+                4,
+            );
+            let st = alloc_tile(vec_to_tile1024(&sim.into_raw()));
+            entity_tiles.insert(format!("sign_{}", wood), st);
         }
-        let sx = iw / 64;
-        let sy = ih / 32;
-        let mut sim = RgbaImage::new(16, 16);
-        blit_region(
-            &mut sim,
-            &img,
-            2 * sx,
-            2 * sy,
-            24 * sx,
-            12 * sy,
-            0,
-            0,
-            16,
-            12,
-        );
-        blit_region(
-            &mut sim,
-            &img,
-            2 * sx,
-            16 * sy,
-            2 * sx,
-            14 * sy,
-            0,
-            12,
-            16,
-            4,
-        );
-        let st = alloc_tile(vec_to_tile1024(&sim.into_raw()));
-        entity_tiles.insert(format!("sign_{}", wood), st);
-    }
 
-    // Extract Entity Hanging Sign textures (entity/signs/hanging/<wood>.png, 64x32)
-    let mut hsign_keys: Vec<&String> = hsign_pngs.keys().collect();
-    hsign_keys.sort();
-    for wood in hsign_keys {
-        let Some(bytes) = hsign_pngs.get(wood) else {
-            continue;
-        };
-        let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes) else {
-            continue;
-        };
-        let img = dyn_im.to_rgba8();
-        let (iw, ih) = img.dimensions();
-        if iw < 64 || ih < 32 {
-            continue;
+        // Extract Entity Hanging Sign textures (entity/signs/hanging/<wood>.png, 64x32)
+        let mut hsign_keys: Vec<&String> = hsign_pngs.keys().collect();
+        hsign_keys.sort();
+        for wood in hsign_keys {
+            let Some(bytes) = hsign_pngs.get(wood) else {
+                continue;
+            };
+            let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes) else {
+                continue;
+            };
+            let img = dyn_im.to_rgba8();
+            let (iw, ih) = img.dimensions();
+            if iw < 64 || ih < 32 {
+                continue;
+            }
+            let sx = iw / 64;
+            let sy = ih / 32;
+            let mut him = RgbaImage::new(16, 16);
+            blit_region(
+                &mut him,
+                &img,
+                2 * sx,
+                14 * sy,
+                14 * sx,
+                10 * sy,
+                0,
+                0,
+                16,
+                12,
+            );
+            blit_region(
+                &mut him,
+                &img,
+                4 * sx,
+                4 * sy,
+                16 * sx,
+                2 * sy,
+                0,
+                12,
+                16,
+                4,
+            );
+            let ht = alloc_tile(vec_to_tile1024(&him.into_raw()));
+            entity_tiles.insert(format!("hsign_{}", wood), ht);
         }
-        let sx = iw / 64;
-        let sy = ih / 32;
-        let mut him = RgbaImage::new(16, 16);
-        blit_region(
-            &mut him,
-            &img,
-            2 * sx,
-            14 * sy,
-            14 * sx,
-            10 * sy,
-            0,
-            0,
-            16,
-            12,
-        );
-        blit_region(
-            &mut him,
-            &img,
-            4 * sx,
-            4 * sy,
-            16 * sx,
-            2 * sy,
-            0,
-            12,
-            16,
-            4,
-        );
-        let ht = alloc_tile(vec_to_tile1024(&him.into_raw()));
-        entity_tiles.insert(format!("hsign_{}", wood), ht);
     }
 
-    // Precompute per-tile alpha classification & average RGB
-    let tile_alpha_info: Vec<(bool, bool)> = base_tiles.iter().map(analyze_tile_alpha).collect();
-    let tile_avg_rgbs: Vec<[u8; 3]> = base_tiles.iter().map(|t| avg_opaque_rgb(t)).collect();
+    // Precompute per-tile alpha classification & average RGB (extended dynamically if HD sub-UV tiles are allocated)
+    let mut tile_alpha_info: Vec<(bool, bool)> =
+        base_tiles.iter().map(analyze_tile_alpha).collect();
+    let mut tile_avg_rgbs: Vec<[u8; 3]> = base_tiles.iter().map(|t| avg_opaque_rgb(t)).collect();
 
     // Compile all JSON-modeled vanilla blockstates!
     let skip_blocks: HashSet<&'static str> = [
@@ -829,8 +978,22 @@ pub fn extract_vanilla_jar_models_and_tiles(
                 let mut any_f = false;
                 for (fidx, fopt) in el.faces.iter().enumerate() {
                     let Some(rf) = fopt else { continue };
-                    let Some(&tidx) = tex_stem_to_tile.get(&rf.tex_key) else {
+                    let Some(&base_tidx) = tex_stem_to_tile.get(&rf.tex_key) else {
                         continue;
+                    };
+                    let (tidx, face_uv) = if let Some(hd_im) = hd_block_imgs.get(&rf.tex_key)
+                        && let Some((sub_tile, new_uv)) = crop_hd_vanilla_sub_uv(hd_im, rf.uv)
+                    {
+                        let prev_len = base_tiles.len();
+                        let st =
+                            alloc_tile_dedup(base_tiles, &mut existing_tile_by_pixels, sub_tile);
+                        if base_tiles.len() > prev_len {
+                            tile_alpha_info.push(analyze_tile_alpha(&sub_tile));
+                            tile_avg_rgbs.push(avg_opaque_rgb(&sub_tile));
+                        }
+                        (st, new_uv)
+                    } else {
+                        (base_tidx, rf.uv)
                     };
                     let (t_cut, t_semi) = tile_alpha_info
                         .get(tidx as usize)
@@ -853,7 +1016,7 @@ pub fn extract_vanilla_jar_models_and_tiles(
                     }
                     cfaces[fidx] = Some(CompiledFace {
                         tile: tidx,
-                        uv: rf.uv,
+                        uv: face_uv,
                         uv_rot: rf.uv_rot,
                         tint: rf.tint && allow_biome_tint,
                         cullface: rf.cullface.unwrap_or(255),
@@ -862,6 +1025,34 @@ pub fn extract_vanilla_jar_models_and_tiles(
                     any_f = true;
                 }
                 if any_f {
+                    // Close hollow inner seam on MC 26.3 JSON bed models so isolated head/foot halves
+                    // (e.g. Debug World) stay visually solid from all angles while paired beds stay flush.
+                    if blk.ends_with("_bed")
+                        && (el.from[1] - 3.0 / 16.0).abs() < 0.01
+                        && (el.to[1] - 9.0 / 16.0).abs() < 0.01
+                    {
+                        if cfaces[FACE_SOUTH].is_none()
+                            && let Some(ef) = cfaces[FACE_EAST]
+                        {
+                            // Head mattress: reuse blanket half of east side (u=0..0.5)
+                            cfaces[FACE_SOUTH] = Some(CompiledFace {
+                                tile: ef.tile,
+                                uv: [0.0, ef.uv[1], 0.5, ef.uv[3]],
+                                uv_rot: 0,
+                                tint: ef.tint,
+                                cullface: 255,
+                                translucent: ef.translucent,
+                            });
+                        } else if cfaces[FACE_NORTH].is_none()
+                            && let Some(sf) = cfaces[FACE_SOUTH]
+                        {
+                            // Foot mattress: reuse foot end face
+                            cfaces[FACE_NORTH] = Some(CompiledFace {
+                                cullface: 255,
+                                ..sf
+                            });
+                        }
+                    }
                     c_elems.push(CompiledElement {
                         from: el.from,
                         to: el.to,

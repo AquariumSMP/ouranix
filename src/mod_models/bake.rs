@@ -92,19 +92,38 @@ pub(super) fn bake_element(el: &CompiledElement, mref: ModelRefTransform) -> Bak
     let mut bmin = el.from;
     let mut bmax = el.to;
 
-    // 1. Apply element.rotation (with optional MC rescale around origin!)
+    // 1. Apply element.rotation (classic single-axis + MC rescale, OR MC 26.3+ Euler [x, y, z]!)
     let (r_elem, t_elem, elem_has_rot) = if let Some(er) = el.rot {
-        if er.rescale && er.angle_deg.abs() <= 45.5 {
-            let cos_a = er.angle_deg.to_radians().cos().abs().max(0.5);
-            let scale = 1.0 / cos_a;
-            for a in 0..3 {
-                if a as u8 != er.axis {
-                    bmin[a] = er.origin[a] + (bmin[a] - er.origin[a]) * scale;
-                    bmax[a] = er.origin[a] + (bmax[a] - er.origin[a]) * scale;
+        let r = if let Some([ex, ey, ez]) = er.euler_deg {
+            let rx = if ex.abs() > 1e-4 {
+                rot_axis_ccw(0, ex)
+            } else {
+                MAT3_IDENTITY
+            };
+            let ry = if ey.abs() > 1e-4 {
+                rot_axis_ccw(1, ey)
+            } else {
+                MAT3_IDENTITY
+            };
+            let rz = if ez.abs() > 1e-4 {
+                rot_axis_ccw(2, ez)
+            } else {
+                MAT3_IDENTITY
+            };
+            mat3_mul(rz, mat3_mul(ry, rx))
+        } else {
+            if er.rescale && er.angle_deg.abs() <= 45.5 {
+                let cos_a = er.angle_deg.to_radians().cos().abs().max(0.5);
+                let scale = 1.0 / cos_a;
+                for a in 0..3 {
+                    if a as u8 != er.axis {
+                        bmin[a] = er.origin[a] + (bmin[a] - er.origin[a]) * scale;
+                        bmax[a] = er.origin[a] + (bmax[a] - er.origin[a]) * scale;
+                    }
                 }
             }
-        }
-        let r = rot_axis_ccw(er.axis, er.angle_deg);
+            rot_axis_ccw(er.axis, er.angle_deg)
+        };
         let ro = mat3_vec(r, er.origin);
         let t = [
             er.origin[0] - ro[0],

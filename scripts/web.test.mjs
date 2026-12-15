@@ -137,7 +137,7 @@ async function reducedMotion(locator) {
   assert.deepEqual(moving, [], 'reduced motion must suppress panel and control movement');
 }
 
-for (const [opener, id] of [['#btnStudio', '#studioBackdrop'], ['#btnTaskWizard', '#taskWizardBackdrop']]) {
+for (const [opener, id] of [['#btnStudio', '#studioBackdrop']]) {
   test(`${id}: named icon-only close works with reduced motion`, async t => {
     const page = await fixture.open(t, { reducedMotion: 'reduce' });
     await page.locator(opener).click();
@@ -150,18 +150,10 @@ for (const [opener, id] of [['#btnStudio', '#studioBackdrop'], ['#btnTaskWizard'
   });
 }
 
-test('Studio loads under its strict CSP and records wizard progress only when selected', async t => {
+test('Studio loads under its strict CSP without removed Task Wizard controls', async t => {
   const page = await fixture.open(t);
-  const progress = page.locator('#taskWizardProgressPill');
-  assert.ok(!await progress.isVisible());
-  await page.locator('#btnTaskWizard').click();
-  await page.locator('#taskWizardCards button[data-template="single_building"]').click();
-  await page.locator('#taskWizardDetail .tw-step-list').getByRole('checkbox').first().click();
-  const layer = page.locator('#taskWizardBackdrop');
-  await layer.click({ position: { x: 2, y: 2 } });
-  await layer.waitFor({ state: 'hidden' });
-  await progress.waitFor();
-  assert.match(await progress.innerText(), /1\s*\/\s*\d+/);
+  assert.equal(await page.locator('#btnTaskWizard').count(), 0);
+  assert.equal(await page.locator('#taskWizardBackdrop').count(), 0);
 });
 
 test('file:// manual: sound icon has an accessible name and toggles both ways offline', async t => {
@@ -183,48 +175,28 @@ test('Studio language toggle switches UI between Chinese and English', async t =
   const page = await fixture.open(t, { locale: 'zh-CN' });
   const langBtn = page.locator('#btnLangToggle');
   const langTxt = page.locator('#btnLangToggleText');
-  const wizardBtn = page.locator('#btnTaskWizard');
+  const studioBtn = page.locator('#btnStudio');
   assert.equal((await langTxt.innerText()).trim(), 'EN');
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-CN');
   await langBtn.click();
   assert.equal((await langTxt.innerText()).trim(), '中文');
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
-  assert.match(await wizardBtn.innerText(), /Wizard/i);
+  assert.match(await studioBtn.innerText(), /Render/i);
   await langBtn.click();
   assert.equal((await langTxt.innerText()).trim(), 'EN');
-  assert.match(await wizardBtn.innerText(), /任务向导/);
+  assert.match(await studioBtn.innerText(), /渲染工坊/);
 });
 
 test('Studio defaults to English under an en-US browser locale and toggles back to Chinese', async t => {
   const page = await fixture.open(t, { locale: 'en-US' });
   const langBtn = page.locator('#btnLangToggle');
   const langTxt = page.locator('#btnLangToggleText');
-  const wizardBtn = page.locator('#btnTaskWizard');
+  const studioBtn = page.locator('#btnStudio');
   assert.equal((await langTxt.innerText()).trim(), '中文');
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
-  assert.match(await wizardBtn.innerText(), /Wizard/i);
+  assert.match(await studioBtn.innerText(), /Render/i);
   await langBtn.click();
   assert.equal((await langTxt.innerText()).trim(), 'EN');
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-CN');
-  assert.match(await wizardBtn.innerText(), /任务向导/);
-});
-
-test('tutorial_5min wizard template loads project and runs interactive step', async t => {
-  const page = await fixture.open(t, { locale: 'zh-CN', reducedMotion: 'reduce' });
-  await page.locator('#btnTaskWizard').click();
-  await page.locator('#taskWizardCards button[data-template="tutorial_5min"]').click();
-  await page.locator('#taskWizardDetail .tw-local-gen button.primary').click();
-  // Wait for the async load and second renderWizard() pass to finish before clicking a step.
-  await page.locator('#taskWizardDetail .tw-local-gen-stat').waitFor({ state: 'visible' });
-  const firstStepBtn = page.locator('#taskWizardDetail .tw-step-list button:not([disabled])').first();
-  await firstStepBtn.waitFor({ state: 'visible' });
-  await firstStepBtn.click();
-  await page.locator('#taskWizardDetail .tw-step-list input[type="checkbox"]:checked').first().waitFor({ state: 'attached' });
-  await page.locator('#taskWizardDetail .tw-step-list button:not([disabled])').first().waitFor({ state: 'visible' });
-  const layer = page.locator('#taskWizardBackdrop');
-  await layer.click({ position: { x: 2, y: 2 } });
-  await layer.waitFor({ state: 'hidden' });
-  const progress = page.locator('#taskWizardProgressPill');
-  await progress.waitFor();
-  assert.match(await progress.innerText(), /1\s*\/\s*3/);
+  assert.match(await studioBtn.innerText(), /渲染工坊/);
 });
