@@ -163,7 +163,7 @@ ouranix serve --allow-remote --auth-token "your-strong-random-secret"
 
 ## Ecosystem & Alternatives
 
-Ouranix focuses on deterministic offline compilation, independent verification, atomic rollback, and safe `.mca` save write-back. If you prefer a different workflow (e.g. in-game live redstone debugging, heavy modded client visualization, autonomous bot gameplay, or zero-install browser generation), consider these complementary projects with distinct strengths and boundaries:
+Ouranix focuses on deterministic offline compilation, independent verification, atomic rollback, and safe `.mca` save write-back. If you prefer a different workflow (e.g. in-game live redstone debugging, heavy modded client visualization, autonomous bot gameplay, zero-install browser generation, or standalone 3D voxel modeling), consider these complementary projects with distinct strengths and boundaries:
 
 | Project | Tech Stack / License | Best For | Notes & Caveats |
 | :--- | :--- | :--- | :--- |
@@ -174,13 +174,14 @@ Ouranix focuses on deterministic offline compilation, independent verification, 
 | **[smartbuilder](https://github.com/xuebogod-lab/smartbuilder)** | NeoForge `1.21.1` single Mod (`MIT`) | **Zero-setup single-player modpack users**: connects directly to an LLM in-game without an external MCP client, with Ponder-style 3D preview and schematicannon auto-construction. | ⚠️ Unauthenticated server-side schematic packet & plaintext API key storage (see Issues #1/#2); **single-player or private test servers only — never install on public multiplayer servers**. |
 | **[menghuigit (梦绘)](https://github.com/chaijiaxiugou/menghuigit)** | Python + local Web (`GPL-3.0`) | **Lightweight offline schematic users**: no MCP setup needed; import `.litematic` terrain and generate Chinese / Medieval / Modern building schematics via a local web UI. | No local auth and limited 1.21 block preview palette (see its Issues); recommended on a trusted local machine with a Chromium browser. |
 | **[PixelBuilder (像素景构)](https://pixelbuilder.cn/)** | Source-available web service | **Zero-install browser generation**: generate builds directly in the browser without setting up a local toolchain. | Currently has no payment/top-up entry; long-term operational and maintenance sustainability is unknown. |
+| **[Froxel](https://github.com/theromis/Froxel)** | Rust + egui/wgpu + Rhai + MCP (`MIT`) | **General voxel modeling & rigged sculpting (complementary)**: native MagicaVoxel `.vox` I/O, skeletal bones & animation clips, GPU path tracer (with OIDN denoising), mesh-to-voxel import, rigged `.glb` export, and Blender/Godot bridges—Ouranix does not specialize in general 3D/voxel modeling; see Froxel if you need standalone voxel props, creatures, or statues. | Not Minecraft-specific (no direct `.litematic` / `.schem` / `.bbmodel` export); bring assets into Minecraft via Blockbench / Blender or a `.vox` converter (use its official Docker image if you want filesystem isolation for `froxel mcp`). |
 
 > **Selection Criteria**: We only list projects with **publicly auditable / visible source code** and **verifiable end-to-end workflows**. Closed-source binary wrappers, unmaintained wrappers, and prototypes with unpatched RCE or broken builds are intentionally excluded.
 
 **Explicit Non-Goals (Out of Scope)**:
 - **No in-game live Mod MCP**: Live building inside a running Minecraft client belongs to client-mod projects such as `mc-architect-mcp`, `mcpfabric`, and `smartbuilder`. Ouranix stays an offline, auditable voxel compiler decoupled from MC client versions and mod loaders.
 - **No native Bedrock `.mcstructure` direct export**: Bedrock worlds/structures can be converted from `.litematic` / `.schem` / `.mca` via external converters such as Chunker rather than maintaining a parallel Bedrock exporter here.
-- **No adjacent MC authoring tools**: Out of scope are YSM model authoring, Minecraft mod development, shader packs, and skin editors.
+- **No general 3D/voxel modeling specialization or adjacent MC authoring tools**: Ouranix focuses on Minecraft architecture rather than dedicated 3D/voxel modeling—if you need standalone voxel sculpting, rigged creatures/props, or `.vox`/`.glb` asset modeling, check out **[Froxel](https://github.com/theromis/Froxel)** above. YSM model authoring, Minecraft mod development, shader packs, and skin editors are likewise out of scope.
 
 *Independent community directory for reference only — no sponsorship, affiliation, endorsement, ranking, or rating. Descriptions summarize each project's public repository and docs.*
 
