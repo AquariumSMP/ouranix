@@ -171,15 +171,13 @@ Ouranix 主要给需要确定性编译、独立物理验收、原子回滚和原
 | **[Archivox](https://github.com/ariamather/Archivox)** | TypeScript + Tauri (Rust) + MCP（`Apache-2.0`） | **三维建筑工作台与节点化 Agent 工作流**：支持 X/Y/Z 实时剖切、部件隔离返修、可视化节点工作流与模组/亚体素（Create / Copycats+）选材，可导出 `.voxelproj` / `.litematic` / `.schem` / `.nbt` / `.mcfunction`、Java `1.20.1` 存档及基岩版格式。 | 原版材质与 Java 存档导出主要面向 `1.20.1`；推荐优先使用桌面端（内置本地 MCP 中继，预编译包提供 Windows x64 与 Apple Silicon macOS，Linux 需源码自建或自托管 Web 版）。 |
 | **[mc-architect-mcp](https://github.com/AnctyEnly453/mc-architect-mcp)** | Fabric `1.21.11` Mod + TS MCP | **游戏内实时建造与红石验证**：支持写前日志事务回滚、真游戏刻端口级红石测试及独立红石加速时钟。 | 当前对容器类方块实体 NBT（除比较器外）支持有限，更侧重工程建筑与红石电路验证。 |
 | **[mcpfabric](https://github.com/denfry/mcpfabric)** | Fabric / NeoForge Mod + TS MCP | **全能游戏交互 / 自动化测服代理**：暴露 90+ 控制工具与有限授权监督模式（Supervised），适合让 AI 在真实客户端内探索、交互与测服。 | 工具面偏向全能游戏代理而非纯离线建筑编译器，高阶建造依赖在途放置状态机。 |
-| **[smartbuilder](https://github.com/xuebogod-lab/smartbuilder)** | NeoForge `1.21.1` 单 Mod（`MIT`） | **零配置单机整合包玩家**：无需部署外部 MCP 客户端，游戏内直连 LLM、支持 Ponder 风格 3D 预览与蓝图加农炮自动施工。 | ⚠️ 存在服务端蓝图包未鉴权与明文存 Key 问题（见其 Issues #1/#2），**仅限单机或亲友测试服，切勿装入公开多人服务器**。 |
-| **[menghuigit（梦绘）](https://github.com/chaijiaxiugou/menghuigit)** | Python + 本地 Web（`GPL-3.0`） | **轻量离线投影党**：无需接入 MCP，导入 `.litematic` 地形后通过网页端快速生成中式/中世纪/现代风格建筑投影。 | 无本地鉴权且 1.21 方块预览配色有限（见其 Issues），建议在受信任本机搭配 Chromium 浏览器导出。 |
 | **[像素景构（PixelBuilder）](https://pixelbuilder.cn/)** | 源码可见网页端在线服务 | **零安装网页端在线生成**：不想折腾本地部署环境时，可直接通过浏览器网页端在线生成建筑。 | 目前无充值入口，长期运营与维护可持续性未知。 |
 | **[Froxel](https://github.com/theromis/Froxel)** | Rust + egui/wgpu + Rhai + MCP（`MIT`） | **通用体素建模 / 生物与道具雕塑（互补工具）**：原生支持 MagicaVoxel `.vox` 读写、骨骼绑定与动画、GPU 路径追踪（OIDN 降噪）、Mesh 反向体素化、带骨骼 `.glb` 导出及 Blender/Godot 桥接。Ouranix 不做建模专精，如有独立体素建模、生物/角色或道具雕塑需求，请查看此项目。 | 非 Minecraft 专用工具，不直出 `.litematic` / `.schem` / `.bbmodel`；导入 MC 需经 Blockbench / Blender 或 `.vox` 转换工具中转（原生 MCP 如需文件隔离可配合其官方 Docker 镜像）。 |
 
 > **收录标准**：仅收录**源码公开可见可审计**且具备完整闭环的项目；不收录只发黑盒二进制包的“伪开源”工具、已停更外壳及存在严重未修复安全缺陷的原型。
 
 **产品边界（明确不做）**：
-- **不做游戏内实时 Mod MCP**：游戏内边玩边建的实时施工归属 `mc-architect-mcp`、`mcpfabric`、`smartbuilder` 等客户端 Mod 赛道；Ouranix 专注离线可审计、可回滚、可批量写回的体素引擎，避免与 MC 客户端版本和 Mod 加载器强绑定。
+- **不做游戏内实时 Mod MCP**：游戏内边玩边建的实时施工归属 `mc-architect-mcp`、`mcpfabric` 等客户端 Mod 赛道；Ouranix 专注离线可审计、可回滚、可批量写回的体素引擎，避免与 MC 客户端版本和 Mod 加载器强绑定。
 - **不做原生基岩版 `.mcstructure` 直出**：基岩版结构可由 `.litematic` / `.schem` / `.mca` 经 Chunker 等通用工具转换，不在本引擎内另行维护基岩版结构直出。
 - **不做建模专精及外延周边工具**：Ouranix 专注 Minecraft 建筑场景而非通用 3D/体素建模，如有独立体素雕塑、骨骼角色/道具或 `.vox`/`.glb` 建模需求，请查看上方互补项目 **[Froxel](https://github.com/theromis/Froxel)**；同时明确不做 YSM 建模、Minecraft Mod 编写、光影包与皮肤制作工具。
 
