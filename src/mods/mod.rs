@@ -173,6 +173,7 @@ pub struct ModRegistry {
     vanilla_block_tiles: HashMap<String, (u16, u16, u16, [u8; 3])>,
     pub(crate) base_meta_json: Value,
     pub vanilla_models: Option<Arc<crate::vanilla_jar_models::VanillaJarModels>>,
+    vanilla_jar_anims: Vec<crate::anim_tex::AnimatedTile>,
     // Dynamic live state (vanilla base + optional HD Resource Pack overlay + imported mod tiles + custom heads)
     pub(crate) tiles: Vec<[u8; 1024]>,
     tex_key_to_tile: HashMap<String, u16>,

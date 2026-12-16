@@ -999,7 +999,7 @@ def smoke_test_release(bundle_dir: str, expected_ver: str = "1.5.0", port: int =
                         jm = json.loads(payload.decode("utf-8"))
                         if jm.get("type") == "stream_bounds" and "near_box" in jm and "lod1_box" in jm:
                             got_bounds = True
-                    elif op == 2 and payload[:4] in (b"OCH2", b"OLOD"):
+                    elif op == 2 and payload[:4] in (b"OCH2", b"OCH3", b"OLOD"):
                         bin_meshes += 1
             assert got_bounds, "WS did not deliver dual stream_bounds (near_box + lod1_box)!"
             assert bin_meshes >= 4, f"Expected far OCH2/OLOD meshes on wf-far, got {bin_meshes}"

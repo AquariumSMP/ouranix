@@ -191,7 +191,7 @@ fn test_our3_embedded_custom_heads_survive_empty_library_and_mesh_for_webgl() {
 
     // Verify binary OCH2 WebGL2 mesh contains the custom head's dynamic tile index & hi-res UV flag (bit0|bit4 = 17)
     let bin = crate::mesher::mesh_chunk_binary(&w_b, 0, 0);
-    assert_eq!(&bin[0..4], b"OCH2");
+    assert_eq!(&bin[0..4], b"OCH3");
     let op_verts = u32::from_le_bytes([bin[16], bin[17], bin[18], bin[19]]) as usize;
     assert!(op_verts >= 24);
     let mut saw_custom_tile = false;

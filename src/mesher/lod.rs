@@ -132,7 +132,12 @@ pub fn mesh_lod_superchunk_binary(world: &World, sx: i32, sz: i32, level: u8) ->
                 // Top face (+Y) with biome grass/foliage tint!
                 let lod_wx = base_x + gx as i32 * step + step / 2;
                 let lod_wz = base_z + gz as i32 * step + step / 2;
-                let tk_top = block_tint_kind(&vis.base_name, 0);
+                let tk_top =
+                    if vis.base_name == "grass_block" && vis.full_spec.contains("snowy=true") {
+                        0
+                    } else {
+                        block_tint_kind(&vis.base_name, 0)
+                    };
                 let lod_tint = if tk_top != 0 {
                     world
                         .chunks

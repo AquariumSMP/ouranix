@@ -293,6 +293,8 @@ pub(super) fn eval_single_block_ray(
                 let (dom_ax, dom_sg) = dominant_axis_sign(n_w);
                 let tint_c = if bf.tint {
                     2
+                } else if vis.base_name == "grass_block" && vis.full_spec.contains("snowy=true") {
+                    0
                 } else {
                     camera_tint_code(&vis.base_name)
                 };
@@ -408,7 +410,12 @@ pub(super) fn eval_single_block_ray(
                     }
                 }
                 let eff_n = if is_back { [-n[0], -n[1], -n[2]] } else { n };
-                let tint_c = camera_tint_code(&vis.base_name);
+                let tint_c =
+                    if vis.base_name == "grass_block" && vis.full_spec.contains("snowy=true") {
+                        0
+                    } else {
+                        camera_tint_code(&vis.base_name)
+                    };
                 let base_rgb = apply_camera_tint_cpu(
                     [
                         tex[0] as f32 / 255.0,

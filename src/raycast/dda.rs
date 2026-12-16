@@ -560,7 +560,15 @@ pub fn render_camera_rgba_cpu_only(
                             }
 
                             if alpha > 0.01 {
-                                let tint_c = if custom_tint { 2 } else { camera_tint_code(&vis.base_name) };
+                                let tint_c = if custom_tint {
+                                    2
+                                } else if vis.base_name == "grass_block"
+                                    && vis.full_spec.contains("snowy=true")
+                                {
+                                    0
+                                } else {
+                                    camera_tint_code(&vis.base_name)
+                                };
                                 let base_rgb = apply_camera_tint_cpu(
                                     [tex[0] as f32 / 255.0, tex[1] as f32 / 255.0, tex[2] as f32 / 255.0],
                                     tint_c,

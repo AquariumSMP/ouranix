@@ -288,18 +288,19 @@ pub fn build_entity_baked_model(
             } else {
                 (1.0f32, 15.0f32, 7.0f32, 9.0f32)
             };
-            // On `normal_left`/`normal_right`, lid top_box2 has open seam on its texture-left (`left`) or
-            // texture-right (`right`), which flips horizontally onto `FACE_UP` (+X east = s=1, -X west = s=0).
-            let top_uv = if is_left || is_right {
+            // On `normal_left`/`normal_right`, lid top_box2, front (`lid_3`/`base_3`), and back (`lid_1`/`base_1`)
+            // place the open seam at the opposite horizontal edge from `FACE_UP`/`FACE_NORTH`/`FACE_SOUTH`'s s-axis,
+            // so horizontal flip aligns the red trapped halo + dark outer frame flush on both double-chest halves!
+            let dbl_uv = if is_left || is_right {
                 [16.0, 0.0, 0.0, 16.0]
             } else {
                 [0.0, 0.0, 16.0, 16.0]
             };
             let mut bfaces = [BakedFace::default(); 6];
-            bfaces[FACE_UP] = mk_face(top_t, top_uv);
-            bfaces[FACE_DOWN] = mk_face(top_t, top_uv);
-            bfaces[FACE_NORTH] = mk_face(front_t, [0.0, 0.0, 16.0, 16.0]);
-            bfaces[FACE_SOUTH] = mk_face(back_t, [0.0, 0.0, 16.0, 16.0]);
+            bfaces[FACE_UP] = mk_face(top_t, dbl_uv);
+            bfaces[FACE_DOWN] = mk_face(top_t, dbl_uv);
+            bfaces[FACE_NORTH] = mk_face(front_t, dbl_uv);
+            bfaces[FACE_SOUTH] = mk_face(back_t, dbl_uv);
             if !is_right {
                 bfaces[FACE_WEST] = mk_face(side_t, [0.0, 0.0, 16.0, 16.0]);
             }
@@ -507,6 +508,481 @@ pub fn build_entity_baked_model(
             }))
         }
 
+        BlockShape::Banner { wall, .. } => {
+            let color = if wall {
+                base.strip_suffix("_wall_banner").unwrap_or("white")
+            } else {
+                base.strip_suffix("_banner").unwrap_or("white")
+            };
+            let pole_t = entity_tiles
+                .and_then(|m| m.get("banner_pole").copied())
+                .unwrap_or(oak_planks_tile);
+            let bar_t = entity_tiles
+                .and_then(|m| m.get("banner_bar").copied())
+                .unwrap_or(oak_planks_tile);
+            let cloth_t = entity_tiles
+                .and_then(|m| m.get(&format!("banner_cloth_{}", color)).copied())
+                .unwrap_or(tile);
+
+            let mk_all6 = |t: u16, uv_px: [f32; 4]| -> [BakedFace; 6] {
+                let f = mk_face(t, uv_px);
+                [f; 6]
+            };
+            let mut boxes = Vec::with_capacity(3);
+            if wall {
+                // Canonical `facing=south` (+Z front, mounted against North -Z wall at z=0)
+                boxes.push(mk_solid_box(
+                    [1.333, 12.667, 0.0],
+                    [14.667, 14.0, 1.333],
+                    mk_all6(bar_t, [0.0, 0.0, 16.0, 16.0]),
+                ));
+                boxes.push(mk_solid_box(
+                    [1.333, -13.333, 0.667],
+                    [14.667, 13.333, 1.333],
+                    mk_all6(cloth_t, [0.0, 0.0, 16.0, 16.0]),
+                ));
+                let y_cw: f32 = match extract_prop(full_spec, "facing") {
+                    Some("west") => 90.0,
+                    Some("north") => 180.0,
+                    Some("east") => 270.0,
+                    _ => 0.0, // south
+                };
+                if y_cw != 0.0 {
+                    let r = rot_y_deg(-y_cw);
+                    boxes = boxes.into_iter().map(|b| apply_center_rot(b, r)).collect();
+                }
+            } else {
+                // Standing banner: ~1.83 blocks tall pole + top crossbar + hanging cloth on +Z front (`rotation=0`)
+                boxes.push(mk_solid_box(
+                    [7.333, 0.0, 7.333],
+                    [8.667, 29.333, 8.667],
+                    mk_all6(pole_t, [0.0, 0.0, 16.0, 16.0]),
+                ));
+                boxes.push(mk_solid_box(
+                    [1.333, 28.0, 7.333],
+                    [14.667, 29.333, 8.667],
+                    mk_all6(bar_t, [0.0, 0.0, 16.0, 16.0]),
+                ));
+                boxes.push(mk_solid_box(
+                    [1.333, 2.0, 8.667],
+                    [14.667, 28.667, 9.333],
+                    mk_all6(cloth_t, [0.0, 0.0, 16.0, 16.0]),
+                ));
+                let rot_idx = extract_prop(full_spec, "rotation")
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .unwrap_or(0)
+                    & 15;
+                if rot_idx != 0 {
+                    let r = rot_y_deg(-(rot_idx as f32) * 22.5);
+                    boxes = boxes.into_iter().map(|b| apply_center_rot(b, r)).collect();
+                }
+            }
+            Some(Arc::new(BakedBlockModel {
+                boxes,
+                casts_shadow: true,
+                is_opaque_full_cube: false,
+            }))
+        }
+
         _ => None,
     }
+}
+
+fn rot_x_deg(deg: f32) -> [[f32; 3]; 3] {
+    let (s, c) = deg.to_radians().sin_cos();
+    [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]]
+}
+
+fn shift_box(mut b: BakedBox, shift_px: [f32; 3]) -> BakedBox {
+    let sh = [shift_px[0] * S, shift_px[1] * S, shift_px[2] * S];
+    if b.has_rot {
+        b.trans[0] += sh[0];
+        b.trans[1] += sh[1];
+        b.trans[2] += sh[2];
+    } else {
+        for a in 0..3 {
+            b.bmin[a] += sh[a];
+            b.bmax[a] += sh[a];
+        }
+    }
+    b
+}
+
+/// Build an authentic closed Shulker Box (`shulker_box` or `<color>_shulker_box`) oriented by `facing`.
+pub fn build_shulker_box_baked_model(
+    base: &str,
+    full_spec: &str,
+    fallback_tile: u16,
+    entity_tiles: Option<&HashMap<String, u16>>,
+) -> Arc<BakedBlockModel> {
+    let color = base.strip_suffix("_shulker_box").unwrap_or("default");
+    let lookup = |part: &str| -> u16 {
+        entity_tiles
+            .and_then(|m| {
+                m.get(&format!("shulker_{}_{}", color, part))
+                    .or_else(|| m.get(&format!("shulker_default_{}", part)))
+                    .copied()
+            })
+            .unwrap_or(fallback_tile)
+    };
+    let top_t = lookup("top");
+    let side_t = lookup("side");
+    let bot_t = lookup("bottom");
+    let full_uv = [0.0, 0.0, 16.0, 16.0];
+    let mut faces = [BakedFace::default(); 6];
+    faces[FACE_UP] = mk_face(top_t, full_uv);
+    faces[FACE_DOWN] = mk_face(bot_t, full_uv);
+    faces[FACE_NORTH] = mk_face(side_t, full_uv);
+    faces[FACE_SOUTH] = mk_face(side_t, full_uv);
+    faces[FACE_EAST] = mk_face(side_t, full_uv);
+    faces[FACE_WEST] = mk_face(side_t, full_uv);
+
+    let mut bx = mk_solid_box([0.0, 0.0, 0.0], [16.0, 16.0, 16.0], faces);
+    let r_opt = match extract_prop(full_spec, "facing") {
+        Some("down") => Some(rot_x_deg(180.0)),
+        Some("north") => Some(rot_x_deg(-90.0)),
+        Some("east") => Some(mat3_mul(rot_y_deg(-90.0), rot_x_deg(-90.0))),
+        Some("south") => Some(mat3_mul(rot_y_deg(-180.0), rot_x_deg(-90.0))),
+        Some("west") => Some(mat3_mul(rot_y_deg(-270.0), rot_x_deg(-90.0))),
+        _ => None, // up (default)
+    };
+    if let Some(r) = r_opt {
+        bx = apply_center_rot(bx, r);
+    }
+    Arc::new(BakedBlockModel {
+        boxes: vec![bx],
+        casts_shadow: true,
+        is_opaque_full_cube: true,
+    })
+}
+
+/// Append the authentic 2-box golden bell body (`BellModel`: upper 6×7×6 body + lower 8×2×8 flared rim)
+/// underneath the JSON wooden crossbar of `bell_floor`/`bell_ceiling`/`bell_wall`/`bell_between_walls`.
+pub fn append_bell_body_boxes(
+    bm: &mut BakedBlockModel,
+    entity_tiles: Option<&HashMap<String, u16>>,
+    fallback_gold_tile: u16,
+) {
+    let get_t = |k: &str| -> u16 {
+        entity_tiles
+            .and_then(|m| m.get(k).copied())
+            .unwrap_or(fallback_gold_tile)
+    };
+    let body_top = get_t("bell_body_top");
+    let body_side = get_t("bell_body_side");
+    let rim_top = get_t("bell_rim_top");
+    let rim_bot = get_t("bell_rim_bot");
+    let rim_side = get_t("bell_rim_side");
+    let full_uv = [0.0, 0.0, 16.0, 16.0];
+
+    let mut bfaces = [BakedFace::default(); 6];
+    bfaces[FACE_UP] = mk_face(body_top, full_uv);
+    bfaces[FACE_NORTH] = mk_face(body_side, full_uv);
+    bfaces[FACE_SOUTH] = mk_face(body_side, full_uv);
+    bfaces[FACE_EAST] = mk_face(body_side, full_uv);
+    bfaces[FACE_WEST] = mk_face(body_side, full_uv);
+    bm.boxes
+        .push(mk_solid_box([5.0, 6.0, 5.0], [11.0, 13.0, 11.0], bfaces));
+
+    let mut rfaces = [BakedFace::default(); 6];
+    rfaces[FACE_UP] = mk_face(rim_top, full_uv);
+    rfaces[FACE_DOWN] = mk_face(rim_bot, full_uv);
+    rfaces[FACE_NORTH] = mk_face(rim_side, full_uv);
+    rfaces[FACE_SOUTH] = mk_face(rim_side, full_uv);
+    rfaces[FACE_EAST] = mk_face(rim_side, full_uv);
+    rfaces[FACE_WEST] = mk_face(rim_side, full_uv);
+    bm.boxes
+        .push(mk_solid_box([4.0, 4.0, 4.0], [12.0, 6.0, 12.0], rfaces));
+}
+
+/// Build an authentic 3D vanilla mob head or skull using runtime-extracted `client.jar` entity skins
+/// (`skeleton`, `wither_skeleton`, `zombie`, `creeper`, `piglin` with snout/ears, `dragon` with snout/jaw/horns, `player`).
+pub fn build_vanilla_mob_head_baked_model(
+    base: &str,
+    is_wall: bool,
+    rotation: u8,
+    wall_facing: u8,
+    fallback_tile: u16,
+    entity_tiles: Option<&HashMap<String, u16>>,
+) -> Arc<BakedBlockModel> {
+    let kind = match base {
+        "skeleton_skull" | "skeleton_wall_skull" => "skeleton",
+        "wither_skeleton_skull" | "wither_skeleton_wall_skull" => "wither_skeleton",
+        "zombie_head" | "zombie_wall_head" => "zombie",
+        "creeper_head" | "creeper_wall_head" => "creeper",
+        "piglin_head" | "piglin_wall_head" => "piglin",
+        "dragon_head" | "dragon_wall_head" => "dragon",
+        _ => "player",
+    };
+    let get_t = |part: &str| -> u16 {
+        entity_tiles
+            .and_then(|m| m.get(&format!("skull_{}_{}", kind, part)).copied())
+            .unwrap_or(fallback_tile)
+    };
+    let face_tiles = [
+        get_t("top"),
+        get_t("bottom"),
+        get_t("front"),
+        get_t("back"),
+        get_t("left"),
+        get_t("right"),
+    ];
+    if kind != "piglin" && kind != "dragon" {
+        return crate::custom_heads::build_custom_head_baked_model(
+            is_wall,
+            rotation,
+            wall_facing,
+            face_tiles,
+            None,
+            None,
+        );
+    }
+
+    let full_uv = [0.0, 0.0, 16.0, 16.0];
+    let mk_all6 = |t: u16| -> [BakedFace; 6] { [mk_face(t, full_uv); 6] };
+    let mut cfaces = [BakedFace::default(); 6];
+    cfaces[FACE_UP] = mk_face(face_tiles[0], full_uv);
+    cfaces[FACE_DOWN] = mk_face(face_tiles[1], full_uv);
+    cfaces[FACE_SOUTH] = mk_face(face_tiles[2], full_uv);
+    cfaces[FACE_NORTH] = mk_face(face_tiles[3], full_uv);
+    cfaces[FACE_EAST] = mk_face(face_tiles[4], full_uv);
+    cfaces[FACE_WEST] = mk_face(face_tiles[5], full_uv);
+
+    let y0 = if is_wall { 4.0f32 } else { 0.0f32 };
+    let mut boxes: Vec<BakedBox> = Vec::with_capacity(8);
+
+    if kind == "piglin" {
+        let snout_t = get_t("snout");
+        let ear_t = get_t("ear");
+        boxes.push(mk_solid_box([3.0, y0, 4.0], [13.0, y0 + 8.0, 12.0], cfaces));
+        boxes.push(mk_solid_box(
+            [6.0, y0, 12.0],
+            [10.0, y0 + 4.0, 13.0],
+            mk_all6(snout_t),
+        ));
+        let ear_l = apply_pivot_rot(
+            mk_solid_box(
+                [13.0, y0 + 1.0, 6.0],
+                [14.0, y0 + 6.0, 10.0],
+                mk_all6(ear_t),
+            ),
+            [13.0, y0 + 6.0, 8.0],
+            rot_z_deg(28.0),
+        );
+        let ear_r = apply_pivot_rot(
+            mk_solid_box([2.0, y0 + 1.0, 6.0], [3.0, y0 + 6.0, 10.0], mk_all6(ear_t)),
+            [3.0, y0 + 6.0, 8.0],
+            rot_z_deg(-28.0),
+        );
+        boxes.push(ear_l);
+        boxes.push(ear_r);
+    } else {
+        // Ender Dragon head (scaled to keep cranium + full protruding snout + open jaw + nostrils + 2 horns
+        // cleanly inside [0..16]^3 so both WebGL2 OCH3 & CPU/GPU raycaster render the complete silhouette!)
+        let snout_top = get_t("snout_top");
+        let snout_side = get_t("snout_side");
+        let snout_front = get_t("snout_front");
+        let jaw_side = get_t("jaw_side");
+        let horn_t = get_t("horn");
+        let dy = if is_wall { 3.0f32 } else { 0.0f32 };
+        boxes.push(mk_solid_box([3.5, dy, 0.5], [12.5, dy + 9.0, 9.5], cfaces));
+        let mut sfaces = mk_all6(snout_side);
+        sfaces[FACE_UP] = mk_face(snout_top, full_uv);
+        sfaces[FACE_SOUTH] = mk_face(snout_front, full_uv);
+        boxes.push(mk_solid_box(
+            [5.0, dy + 2.5, 9.5],
+            [11.0, dy + 5.2, 16.0],
+            sfaces,
+        ));
+        boxes.push(mk_solid_box(
+            [5.0, dy, 9.5],
+            [11.0, dy + 2.0, 15.6],
+            mk_all6(jaw_side),
+        ));
+        boxes.push(mk_solid_box(
+            [5.5, dy + 5.2, 13.8],
+            [6.8, dy + 6.3, 15.3],
+            mk_all6(horn_t),
+        ));
+        boxes.push(mk_solid_box(
+            [9.2, dy + 5.2, 13.8],
+            [10.5, dy + 6.3, 15.3],
+            mk_all6(horn_t),
+        ));
+        boxes.push(mk_solid_box(
+            [4.2, dy + 9.0, 2.5],
+            [5.8, dy + 11.6, 6.5],
+            mk_all6(horn_t),
+        ));
+        boxes.push(mk_solid_box(
+            [10.2, dy + 9.0, 2.5],
+            [11.8, dy + 11.6, 6.5],
+            mk_all6(horn_t),
+        ));
+    }
+
+    let (angle_deg, shift_px): (f32, [f32; 3]) = if !is_wall {
+        (-(rotation as f32) * 22.5, [0.0, 0.0, 0.0])
+    } else {
+        match wall_facing {
+            0 => (180.0, [0.0, 0.0, 4.0]), // north (-Z), rests on +Z wall
+            1 => (0.0, [0.0, 0.0, -4.0]),  // south (+Z), rests on -Z wall
+            2 => (90.0, [-4.0, 0.0, 0.0]), // east (+X), rests on -X wall
+            _ => (-90.0, [4.0, 0.0, 0.0]), // west (-X), rests on +X wall
+        }
+    };
+    let r = if angle_deg.abs() > 1e-3 {
+        Some(rot_y_deg(angle_deg))
+    } else {
+        None
+    };
+    let has_shift = shift_px.iter().any(|&v| v.abs() > 1e-3);
+    boxes = boxes
+        .into_iter()
+        .map(|mut b| {
+            if let Some(rm) = r {
+                b = apply_center_rot(b, rm);
+            }
+            if has_shift {
+                b = shift_box(b, shift_px);
+            }
+            b
+        })
+        .collect();
+
+    Arc::new(BakedBlockModel {
+        boxes,
+        casts_shadow: true,
+        is_opaque_full_cube: false,
+    })
+}
+
+/// Rebuild a baked vanilla `*_wall` multipart model into exact, strictly non-overlapping world-space
+/// AABBs with Mojang world-locked UVs (`default_face_uv`), eliminating 100% of coplanar Z-fighting
+/// between center posts (`[4..12]`) and `low`/`tall` side arms (`[5..11, 0..h, 0..8]`).
+pub fn rebuild_non_overlapping_wall_model(
+    full_spec: &str,
+    orig: &BakedBlockModel,
+) -> Option<BakedBlockModel> {
+    let sample_face = orig
+        .boxes
+        .iter()
+        .flat_map(|b| b.faces.iter())
+        .find(|f| f.present)?;
+    let tile = sample_face.tile;
+    let tint = sample_face.tint;
+    let translucent = sample_face.translucent;
+
+    let arm_h = |key: &str| -> f32 {
+        match extract_prop(full_spec, key) {
+            Some("low") => 14.0,
+            Some("tall") => 16.0,
+            _ => 0.0,
+        }
+    };
+    let up = match extract_prop(full_spec, "up") {
+        Some("false") => false,
+        Some("true") => true,
+        _ => true,
+    };
+    let hn = arm_h("north");
+    let hs = arm_h("south");
+    let hw = arm_h("west");
+    let he = arm_h("east");
+
+    let mk_wall_box = |bmin_px: [f32; 3], bmax_px: [f32; 3]| -> BakedBox {
+        let bmin = [bmin_px[0] * S, bmin_px[1] * S, bmin_px[2] * S];
+        let bmax = [bmax_px[0] * S, bmax_px[1] * S, bmax_px[2] * S];
+        let mut faces = [BakedFace::default(); 6];
+        for (fidx, slot) in faces.iter_mut().enumerate() {
+            let cullface = match fidx {
+                FACE_UP if bmax_px[1] >= 15.99 => FACE_UP as u8,
+                FACE_DOWN if bmin_px[1] <= 0.01 => FACE_DOWN as u8,
+                FACE_NORTH if bmin_px[2] <= 0.01 => FACE_NORTH as u8,
+                FACE_SOUTH if bmax_px[2] >= 15.99 => FACE_SOUTH as u8,
+                FACE_WEST if bmin_px[0] <= 0.01 => FACE_WEST as u8,
+                FACE_EAST if bmax_px[0] >= 15.99 => FACE_EAST as u8,
+                _ => 255,
+            };
+            *slot = BakedFace {
+                present: true,
+                tile,
+                uv: crate::mod_models::default_face_uv(fidx, bmin, bmax),
+                uv_rot: 0,
+                tint,
+                cullface,
+                translucent,
+            };
+        }
+        BakedBox {
+            bmin,
+            bmax,
+            has_rot: false,
+            rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            trans: [0.0, 0.0, 0.0],
+            faces,
+        }
+    };
+
+    let mut boxes: Vec<BakedBox> = Vec::with_capacity(7);
+    if up {
+        // Center post [4,0,4]..[12,16,12]; every arm strictly trimmed to outer [0..4] or [12..16]!
+        boxes.push(mk_wall_box([4.0, 0.0, 4.0], [12.0, 16.0, 12.0]));
+        if hn > 0.0 {
+            boxes.push(mk_wall_box([5.0, 0.0, 0.0], [11.0, hn, 4.0]));
+        }
+        if hs > 0.0 {
+            boxes.push(mk_wall_box([5.0, 0.0, 12.0], [11.0, hs, 16.0]));
+        }
+        if hw > 0.0 {
+            boxes.push(mk_wall_box([0.0, 0.0, 5.0], [4.0, hw, 11.0]));
+        }
+        if he > 0.0 {
+            boxes.push(mk_wall_box([12.0, 0.0, 5.0], [16.0, he, 11.0]));
+        }
+    } else {
+        // Keep N [5..11, 0..hn, 0..8] and S [5..11, 0..hs, 8..16] flush at z=8;
+        // Split W/E around [5..11] so ZERO overlap occurs on top, bottom, or vertical faces!
+        if hn > 0.0 {
+            boxes.push(mk_wall_box([5.0, 0.0, 0.0], [11.0, hn, 8.0]));
+        }
+        if hs > 0.0 {
+            boxes.push(mk_wall_box([5.0, 0.0, 8.0], [11.0, hs, 16.0]));
+        }
+        if hw > 0.0 {
+            if hn == 0.0 && hs == 0.0 {
+                boxes.push(mk_wall_box([0.0, 0.0, 5.0], [8.0, hw, 11.0]));
+            } else {
+                boxes.push(mk_wall_box([0.0, 0.0, 5.0], [5.0, hw, 11.0]));
+                if hw > hn {
+                    boxes.push(mk_wall_box([5.0, hn, 5.0], [8.0, hw, 8.0]));
+                }
+                if hw > hs {
+                    boxes.push(mk_wall_box([5.0, hs, 8.0], [8.0, hw, 11.0]));
+                }
+            }
+        }
+        if he > 0.0 {
+            if hn == 0.0 && hs == 0.0 {
+                boxes.push(mk_wall_box([8.0, 0.0, 5.0], [16.0, he, 11.0]));
+            } else {
+                boxes.push(mk_wall_box([11.0, 0.0, 5.0], [16.0, he, 11.0]));
+                if he > hn {
+                    boxes.push(mk_wall_box([8.0, hn, 5.0], [11.0, he, 8.0]));
+                }
+                if he > hs {
+                    boxes.push(mk_wall_box([8.0, hs, 8.0], [11.0, he, 11.0]));
+                }
+            }
+        }
+    }
+
+    if boxes.is_empty() {
+        return None;
+    }
+    Some(BakedBlockModel {
+        boxes,
+        casts_shadow: orig.casts_shadow,
+        is_opaque_full_cube: false,
+    })
 }

@@ -9,6 +9,8 @@ mod mod_compat;
 mod shapes;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_v188;
 mod vanilla_models;
 mod vanilla_models_extra;
 
@@ -998,6 +1000,92 @@ impl Palette {
         full: &str,
         is_waterlogged: bool,
     ) -> BlockVisual {
+        // Invisible technical blocks (never fall back to placeholder `stone_bricks` in Debug World / .mca!)
+        if matches!(
+            base,
+            "moving_piston" | "barrier" | "structure_void" | "light"
+        ) {
+            return BlockVisual {
+                full_spec: full.to_string(),
+                base_name: base.to_string(),
+                top_tile: 0,
+                side_tile: 0,
+                bottom_tile: 0,
+                rgb: [0, 0, 0],
+                transparent: true,
+                emissive: false,
+                is_water: false,
+                is_waterlogged,
+                shape: BlockShape::FullCube,
+                is_full_cube: false,
+                baked_model: Some(Arc::new(crate::mod_models::BakedBlockModel {
+                    boxes: Vec::new(),
+                    casts_shadow: false,
+                    is_opaque_full_cube: false,
+                })),
+                live_mod_conn: None,
+            };
+        }
+
+        // All 17 Shulker Boxes (`shulker_box` + 16 colors, BlockEntityRenderer in vanilla MC)
+        if base == "shulker_box" || base.ends_with("_shulker_box") {
+            let color = base.strip_suffix("_shulker_box").unwrap_or("default");
+            let fb_key = if color == "default" {
+                "purple_terracotta".to_string()
+            } else {
+                format!("{}_terracotta", color)
+            };
+            let fb = self
+                .meta_blocks
+                .get(base)
+                .or_else(|| self.meta_blocks.get(&fb_key))
+                .or_else(|| self.meta_blocks.get("purple_wool"));
+            let (ft, frgb) = fb.map(|e| (e.side, e.rgb)).unwrap_or((0, [148, 102, 148]));
+            let entity_tiles = self.vanilla_models.as_ref().map(|vm| &vm.entity_tiles);
+            let top_t = entity_tiles
+                .and_then(|et| {
+                    et.get(&format!("shulker_{}_top", color))
+                        .or_else(|| et.get("shulker_default_top"))
+                        .copied()
+                })
+                .unwrap_or(ft);
+            let side_t = entity_tiles
+                .and_then(|et| {
+                    et.get(&format!("shulker_{}_side", color))
+                        .or_else(|| et.get("shulker_default_side"))
+                        .copied()
+                })
+                .unwrap_or(ft);
+            let bot_t = entity_tiles
+                .and_then(|et| {
+                    et.get(&format!("shulker_{}_bottom", color))
+                        .or_else(|| et.get("shulker_default_bottom"))
+                        .copied()
+                })
+                .unwrap_or(ft);
+            return BlockVisual {
+                full_spec: full.to_string(),
+                base_name: base.to_string(),
+                top_tile: top_t,
+                side_tile: side_t,
+                bottom_tile: bot_t,
+                rgb: frgb,
+                transparent: false,
+                emissive: false,
+                is_water: false,
+                is_waterlogged,
+                shape: BlockShape::FullCube,
+                is_full_cube: true,
+                baked_model: Some(vanilla_models_extra::build_shulker_box_baked_model(
+                    base,
+                    full,
+                    ft,
+                    entity_tiles,
+                )),
+                live_mod_conn: None,
+            };
+        }
+
         if matches!(
             base,
             "player_head"
@@ -1068,12 +1156,31 @@ impl Palette {
                 .or_else(|| self.meta_blocks.get(fb_key))
                 .or_else(|| self.meta_blocks.get("stone_bricks"));
             let (ft, frgb) = fb.map(|e| (e.side, e.rgb)).unwrap_or((0, [190, 165, 130]));
+            let entity_tiles = self.vanilla_models.as_ref().map(|vm| &vm.entity_tiles);
+            let skull_kind = match base {
+                "skeleton_skull" | "skeleton_wall_skull" => "skeleton",
+                "wither_skeleton_skull" | "wither_skeleton_wall_skull" => "wither_skeleton",
+                "zombie_head" | "zombie_wall_head" => "zombie",
+                "creeper_head" | "creeper_wall_head" => "creeper",
+                "piglin_head" | "piglin_wall_head" => "piglin",
+                "dragon_head" | "dragon_wall_head" => "dragon",
+                _ => "player",
+            };
+            let front_t = entity_tiles
+                .and_then(|et| et.get(&format!("skull_{}_front", skull_kind)).copied())
+                .unwrap_or(ft);
+            let top_t = entity_tiles
+                .and_then(|et| et.get(&format!("skull_{}_top", skull_kind)).copied())
+                .unwrap_or(front_t);
+            let bot_t = entity_tiles
+                .and_then(|et| et.get(&format!("skull_{}_bottom", skull_kind)).copied())
+                .unwrap_or(front_t);
             return BlockVisual {
                 full_spec: full.to_string(),
                 base_name: base.to_string(),
-                top_tile: ft,
-                side_tile: ft,
-                bottom_tile: ft,
+                top_tile: top_t,
+                side_tile: front_t,
+                bottom_tile: bot_t,
                 rgb: frgb,
                 transparent: false,
                 emissive: false,
@@ -1081,13 +1188,13 @@ impl Palette {
                 is_waterlogged,
                 shape: BlockShape::FullCube,
                 is_full_cube: false,
-                baked_model: Some(crate::custom_heads::build_custom_head_baked_model(
+                baked_model: Some(vanilla_models_extra::build_vanilla_mob_head_baked_model(
+                    base,
                     is_wall,
                     rotation,
                     wall_facing,
-                    [ft; 6],
-                    None,
-                    None,
+                    ft,
+                    entity_tiles,
                 )),
                 live_mod_conn: None,
             };
@@ -1116,6 +1223,7 @@ impl Palette {
                     | BlockShape::ChestLike
                     | BlockShape::Sign { .. }
                     | BlockShape::HangingSign { .. }
+                    | BlockShape::Banner { .. }
             )
         {
             let oak_planks_tile = self
@@ -1170,6 +1278,13 @@ impl Palette {
                     self.meta_blocks
                         .get(&format!("{}_planks", wood))
                         .or_else(|| self.meta_blocks.get("oak_planks"))
+                } else if let Some(color) = base
+                    .strip_suffix("_wall_banner")
+                    .or_else(|| base.strip_suffix("_banner"))
+                {
+                    self.meta_blocks
+                        .get(&format!("{}_wool", color))
+                        .or_else(|| self.meta_blocks.get("white_wool"))
                 } else {
                     self.meta_blocks.get("oak_planks")
                 }
@@ -1210,6 +1325,11 @@ impl Palette {
                         .or_else(|| base.strip_suffix("_sign"))
                     {
                         et.get(&format!("sign_{}", wood)).copied()
+                    } else if let Some(color) = base
+                        .strip_suffix("_wall_banner")
+                        .or_else(|| base.strip_suffix("_banner"))
+                    {
+                        et.get(&format!("banner_cloth_{}", color)).copied()
                     } else {
                         None
                     }
@@ -1385,6 +1505,24 @@ impl Palette {
                             }
                         }
                     }
+                }
+                if shape == BlockShape::WallPost
+                    && let Some(clean) =
+                        vanilla_models_extra::rebuild_non_overlapping_wall_model(full, bm)
+                {
+                    *bm = clean;
+                }
+                if base == "bell" {
+                    let gold_tile = self
+                        .meta_blocks
+                        .get("gold_block")
+                        .map(|c| c.side)
+                        .unwrap_or(vcb.side_tile);
+                    vanilla_models_extra::append_bell_body_boxes(
+                        bm,
+                        Some(&vm.entity_tiles),
+                        gold_tile,
+                    );
                 }
                 if matches!(
                     base,

@@ -16,8 +16,8 @@ struct DecodedQuad {
 }
 
 fn decode_och2_opaque_quads(bin: &[u8]) -> Vec<DecodedQuad> {
-    assert!(bin.len() >= 24, "OCH2 buffer too short");
-    assert_eq!(&bin[0..4], b"OCH2", "unexpected OCH2 magic");
+    assert!(bin.len() >= 24, "OCH3 buffer too short");
+    assert_eq!(&bin[0..4], b"OCH3", "unexpected OCH3 magic");
     let cx = i32::from_le_bytes([bin[4], bin[5], bin[6], bin[7]]);
     let cz = i32::from_le_bytes([bin[8], bin[9], bin[10], bin[11]]);
     let y_origin = i32::from_le_bytes([bin[12], bin[13], bin[14], bin[15]]);
@@ -50,9 +50,9 @@ fn decode_och2_opaque_quads(bin: &[u8]) -> Vec<DecodedQuad> {
             let z_q = u16::from_le_bytes([payload[off + 4], payload[off + 5]]);
             let t = u16::from_le_bytes([payload[off + 10], payload[off + 11]]);
             let meta = u16::from_le_bytes([payload[off + 12], payload[off + 13]]);
-            let wx = base_x + (x_q as f32 - 64.0) / 32.0;
-            let wy = y_origin as f32 + y_q as f32 / 32.0;
-            let wz = base_z + (z_q as f32 - 64.0) / 32.0;
+            let wx = base_x + (x_q as f32 - 512.0) / 256.0;
+            let wy = y_origin as f32 + y_q as f32 / 64.0;
+            let wz = base_z + (z_q as f32 - 512.0) / 256.0;
             min_x = min_x.min(wx);
             max_x = max_x.max(wx);
             min_y = min_y.min(wy);

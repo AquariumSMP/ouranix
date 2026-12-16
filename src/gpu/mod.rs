@@ -976,7 +976,11 @@ impl GpuEngine {
         let mut build_gpu_vis = |v: &crate::palette::BlockVisual,
                                  baked_opt: Option<&crate::mod_models::BakedBlockModel>|
          -> GpuBlockVis {
-            let tint_c = crate::palette::camera_tint_code(&v.base_name) as u32;
+            let tint_c = if v.base_name == "grass_block" && v.full_spec.contains("snowy=true") {
+                0u32
+            } else {
+                crate::palette::camera_tint_code(&v.base_name) as u32
+            };
             let mut custom_offset = 0u32;
             let mut custom_count = 0u32;
             let mut casts_shadow_bit = 0u32;

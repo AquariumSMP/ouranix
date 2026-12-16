@@ -55,6 +55,7 @@ impl ModRegistry {
             vanilla_block_tiles: loaded.vanilla_block_tiles,
             base_meta_json: loaded.base_meta_json,
             vanilla_models: loaded.vanilla_models,
+            vanilla_jar_anims: loaded.vanilla_jar_anims,
             tex_key_to_tile: HashMap::new(),
             animated_mod_tiles: HashMap::new(),
             active_resource_pack: None,

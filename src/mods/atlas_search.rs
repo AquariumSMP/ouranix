@@ -123,6 +123,7 @@ impl ModRegistry {
         self.vanilla_block_tiles = loaded.vanilla_block_tiles;
         self.base_meta_json = loaded.base_meta_json;
         self.vanilla_models = loaded.vanilla_models;
+        self.vanilla_jar_anims = loaded.vanilla_jar_anims;
 
         // If vanilla tile count changed while mod/head extension tiles are live, shift extension tile indices cleanly!
         if new_base_n != old_base_n && !ext_tiles.is_empty() {
@@ -306,7 +307,15 @@ impl ModRegistry {
             }
         }
 
-        // 3. Built-in vanilla animated strips (water, lava, sea_lantern, prismarine, magma, campfire, portal)
+        // 2b. Authentic vanilla `.png.mcmeta` strips extracted at runtime from user's local `client.jar`
+        //     (campfires, soul campfires, sculk sensor tendrils, fire, portals, fluids, lanterns, saw)
+        for vt in &self.vanilla_jar_anims {
+            if claimed.insert(vt.tile_idx) {
+                combined.push(vt.clone());
+            }
+        }
+
+        // 3. Built-in vanilla animated strips (procedural fallback for water/lava/sea_lantern/prismarine/magma/campfire/portal)
         let vanilla_anims = crate::anim_tex::build_builtin_vanilla_animations(
             &self.atlas_rgba,
             self.grid_cols,

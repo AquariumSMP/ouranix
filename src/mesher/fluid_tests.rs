@@ -59,10 +59,10 @@ fn test_sloped_fluid_levels_mesh_and_corner_heights() {
         prev_h = corners[1];
     }
 
-    // 2. Verify OCH2 mesher emits valid transparent vertices with sloped sub-block Y coords!
-    let och2 = mesh_chunk_binary(&world, 0, 0);
-    assert_eq!(&och2[0..4], b"OCH2");
-    let tr_verts = u32::from_le_bytes([och2[20], och2[21], och2[22], och2[23]]);
+    // 2. Verify OCH3 mesher emits valid transparent vertices with sloped sub-block Y coords!
+    let och = mesh_chunk_binary(&world, 0, 0);
+    assert_eq!(&och[0..4], b"OCH3");
+    let tr_verts = u32::from_le_bytes([och[20], och[21], och[22], och[23]]);
     assert!(
         tr_verts >= 8 * 6,
         "Expected sloped fluid mesh triangles, got {} verts",

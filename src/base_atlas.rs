@@ -292,6 +292,7 @@ pub struct LoadedBaseAtlas {
     pub client_jars_dir: PathBuf,
     pub diagnostics: AtlasDiagnostics,
     pub vanilla_models: Option<std::sync::Arc<crate::vanilla_jar_models::VanillaJarModels>>,
+    pub vanilla_jar_anims: Vec<crate::anim_tex::AnimatedTile>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1130,7 +1131,7 @@ pub fn scan_client_jars_dir(dir: &Path) -> Option<PathBuf> {
         .find(|cand| jar_contains_vanilla_block_textures(cand))
 }
 
-const ATLAS_EXTRACTOR_VERSION: &str = "v6";
+const ATLAS_EXTRACTOR_VERSION: &str = "v7";
 
 fn jar_stamp_with_sha(path: &Path, sha256_hex: &str) -> String {
     let meta = fs::metadata(path).ok();
@@ -1518,6 +1519,34 @@ fn load_or_synthesize_base_atlas_inner(
             if diagnostics.jar_sha256.is_none() {
                 diagnostics.jar_sha256 = stamp_sha256(&cached_stamp);
             }
+            let vanilla_jar_anims = if let Some(ref vm) = vanilla_models {
+                let anim_jar_path = preferred_jar.as_ref().map(|(p, _)| p.clone()).or_else(|| {
+                    if allow_auto_mc_jar {
+                        discover_local_mc_jar()
+                    } else {
+                        None
+                    }
+                });
+                anim_jar_path
+                    .and_then(|jp| {
+                        crate::io_guard::read_file_bounded(
+                            &jp,
+                            crate::io_guard::MAX_MC_JAR_BYTES,
+                            "local Minecraft client jar for animations",
+                        )
+                        .ok()
+                    })
+                    .map(|bytes| {
+                        crate::vanilla_jar_models::extract_vanilla_jar_animations(
+                            &bytes,
+                            &vm.tex_stem_to_tile,
+                            &vanilla_block_tiles,
+                        )
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             return LoadedBaseAtlas {
                 grid_cols: eff_grid,
                 tile_px,
@@ -1534,6 +1563,7 @@ fn load_or_synthesize_base_atlas_inner(
                 client_jars_dir,
                 diagnostics,
                 vanilla_models: vanilla_models.map(std::sync::Arc::new),
+                vanilla_jar_anims,
             };
         }
     }
@@ -1688,6 +1718,16 @@ fn load_or_synthesize_base_atlas_inner(
                     origin_label, jar_name, overlay.info.replaced_tiles
                 )
             };
+            let vanilla_jar_anims = vanilla_models
+                .as_ref()
+                .map(|vm| {
+                    crate::vanilla_jar_models::extract_vanilla_jar_animations(
+                        &jar_bytes,
+                        &vm.tex_stem_to_tile,
+                        &vanilla_block_tiles,
+                    )
+                })
+                .unwrap_or_default();
             return LoadedBaseAtlas {
                 grid_cols: eff_grid,
                 tile_px,
@@ -1704,6 +1744,7 @@ fn load_or_synthesize_base_atlas_inner(
                 client_jars_dir,
                 diagnostics,
                 vanilla_models,
+                vanilla_jar_anims,
             };
         }
     }
@@ -1751,6 +1792,7 @@ fn load_or_synthesize_base_atlas_inner(
         client_jars_dir,
         diagnostics,
         vanilla_models: None,
+        vanilla_jar_anims: Vec::new(),
     }
 }
 

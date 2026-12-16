@@ -26,8 +26,8 @@ use crate::resource_pack::{
     apply_tint_rgba, avg_opaque_rgb, is_nearly_grayscale, resample_tile_rgba,
 };
 
-pub const VANILLA_MODELS_SCHEMA_VERSION: u32 = 2;
-pub const VANILLA_MODELS_CACHE_FILE: &str = ".vanilla_models_v2.json";
+pub const VANILLA_MODELS_SCHEMA_VERSION: u32 = 3;
+pub const VANILLA_MODELS_CACHE_FILE: &str = ".vanilla_models_v3.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VanillaCompiledBlock {
@@ -268,6 +268,106 @@ fn blit_region(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn blit_region_flip_v(
+    dst: &mut RgbaImage,
+    src: &RgbaImage,
+    sx: u32,
+    sy: u32,
+    sw: u32,
+    sh: u32,
+    dx: u32,
+    dy: u32,
+    dw: u32,
+    dh: u32,
+) {
+    let (iw, ih) = src.dimensions();
+    if iw == 0 || ih == 0 || sx >= iw || sy >= ih || dw == 0 || dh == 0 {
+        return;
+    }
+    let cw = sw.min(iw - sx).max(1);
+    let ch = sh.min(ih - sy).max(1);
+    let cropped = image::imageops::crop_imm(src, sx, sy, cw, ch).to_image();
+    let flipped = image::imageops::flip_vertical(&cropped);
+    let scaled = if cw == dw && ch == dh {
+        flipped
+    } else {
+        image::imageops::resize(&flipped, dw, dh, FilterType::Nearest)
+    };
+    for py in 0..dh {
+        if dy + py >= dst.height() {
+            break;
+        }
+        for px in 0..dw {
+            if dx + px >= dst.width() {
+                break;
+            }
+            dst.put_pixel(dx + px, dy + py, *scaled.get_pixel(px, py));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blit_region_alpha_over(
+    dst: &mut RgbaImage,
+    src: &RgbaImage,
+    sx: u32,
+    sy: u32,
+    sw: u32,
+    sh: u32,
+    dx: u32,
+    dy: u32,
+    dw: u32,
+    dh: u32,
+) {
+    let (iw, ih) = src.dimensions();
+    if iw == 0 || ih == 0 || sx >= iw || sy >= ih || dw == 0 || dh == 0 {
+        return;
+    }
+    let cw = sw.min(iw - sx).max(1);
+    let ch = sh.min(ih - sy).max(1);
+    let cropped = image::imageops::crop_imm(src, sx, sy, cw, ch).to_image();
+    let scaled = if cw == dw && ch == dh {
+        cropped
+    } else {
+        image::imageops::resize(&cropped, dw, dh, FilterType::Nearest)
+    };
+    for py in 0..dh {
+        if dy + py >= dst.height() {
+            break;
+        }
+        for px in 0..dw {
+            if dx + px >= dst.width() {
+                break;
+            }
+            let sp = scaled.get_pixel(px, py);
+            if sp[3] > 16 {
+                dst.put_pixel(dx + px, dy + py, *sp);
+            }
+        }
+    }
+}
+
+/// Official Minecraft 16 dye colors for tinting `entity/banner/base.png` cloth cleanly.
+const BANNER_DYE_COLORS: [(&str, [u8; 3]); 16] = [
+    ("white", [249, 255, 254]),
+    ("orange", [249, 128, 29]),
+    ("magenta", [199, 78, 189]),
+    ("light_blue", [58, 179, 218]),
+    ("yellow", [254, 216, 61]),
+    ("lime", [128, 199, 31]),
+    ("pink", [243, 139, 170]),
+    ("gray", [71, 79, 82]),
+    ("light_gray", [157, 157, 151]),
+    ("cyan", [22, 156, 156]),
+    ("purple", [137, 50, 184]),
+    ("blue", [60, 68, 170]),
+    ("brown", [131, 84, 50]),
+    ("green", [94, 124, 22]),
+    ("red", [176, 46, 38]),
+    ("black", [29, 29, 33]),
+];
+
 /// Transpose a Mojang 6×16 vertical bed side strip (`x=0..6` = bottom oak wood -> top blanket,
 /// `y=0..16` = north -> south) into a 16×6 upright horizontal strip (`dx=0..16` = north -> south,
 /// `dy=0..6` = top blanket/pillow -> bottom 2px oak wood base).
@@ -384,11 +484,16 @@ pub fn extract_vanilla_jar_models_and_tiles(
     let mut bed_pngs: HashMap<String, Vec<u8>> = HashMap::new();
     let mut sign_pngs: HashMap<String, Vec<u8>> = HashMap::new();
     let mut hsign_pngs: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut shulker_pngs: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut skull_pngs: HashMap<&'static str, Vec<u8>> = HashMap::new();
+    let mut bell_body_png: Option<Vec<u8>> = None;
+    let mut banner_base_png: Option<Vec<u8>> = None;
+    let mut banner_cloth_png: Option<Vec<u8>> = None;
     let mut grass_cmap: Option<Vec<u8>> = None;
     let mut foliage_cmap: Option<Vec<u8>> = None;
 
     for i in 0..zf.len() {
-        let Ok(entry) = zf.by_index(i) else {
+        let Ok(mut entry) = zf.by_index(i) else {
             continue;
         };
         if entry.is_dir() {
@@ -449,12 +554,47 @@ pub fn extract_vanilla_jar_models_and_tiles(
             {
                 hsign_pngs.insert(stem.to_lowercase(), bytes);
             }
-        } else if let Some(rest) = name.strip_prefix("assets/minecraft/textures/entity/signs/")
-            && let Some(stem) = rest.strip_suffix(".png")
-            && !stem.contains('/')
-            && let Some(bytes) = read_zip_entry_capped(entry, 2_097_152)
+        } else if let Some(rest) = name.strip_prefix("assets/minecraft/textures/entity/signs/") {
+            if let Some(stem) = rest.strip_suffix(".png")
+                && !stem.contains('/')
+                && let Some(bytes) = read_zip_entry_capped(&mut entry, 2_097_152)
+            {
+                sign_pngs.insert(stem.to_lowercase(), bytes);
+            }
+        } else if let Some(rest) = name.strip_prefix("assets/minecraft/textures/entity/shulker/") {
+            if let Some(stem) = rest.strip_suffix(".png")
+                && !stem.contains('/')
+                && let Some(bytes) = read_zip_entry_capped(&mut entry, 2_097_152)
+            {
+                shulker_pngs.insert(stem.to_lowercase(), bytes);
+            }
+        } else if name == "assets/minecraft/textures/entity/bell/bell_body.png" {
+            bell_body_png = read_zip_entry_capped(&mut entry, 2_097_152);
+        } else if name == "assets/minecraft/textures/entity/banner/banner_base.png"
+            || name == "assets/minecraft/textures/entity/banner_base.png"
         {
-            sign_pngs.insert(stem.to_lowercase(), bytes);
+            banner_base_png = read_zip_entry_capped(&mut entry, 2_097_152);
+        } else if name == "assets/minecraft/textures/entity/banner/base.png" {
+            banner_cloth_png = read_zip_entry_capped(&mut entry, 2_097_152);
+        } else {
+            let skull_kind = match name.as_str() {
+                "assets/minecraft/textures/entity/skeleton/skeleton.png" => Some("skeleton"),
+                "assets/minecraft/textures/entity/skeleton/wither_skeleton.png" => {
+                    Some("wither_skeleton")
+                }
+                "assets/minecraft/textures/entity/zombie/zombie.png" => Some("zombie"),
+                "assets/minecraft/textures/entity/creeper/creeper.png" => Some("creeper"),
+                "assets/minecraft/textures/entity/piglin/piglin.png" => Some("piglin"),
+                "assets/minecraft/textures/entity/enderdragon/dragon.png" => Some("dragon"),
+                "assets/minecraft/textures/entity/player/wide/steve.png"
+                | "assets/minecraft/textures/entity/steve.png" => Some("player"),
+                _ => None,
+            };
+            if let Some(sk) = skull_kind
+                && let Some(bytes) = read_zip_entry_capped(&mut entry, 4_194_304)
+            {
+                skull_pngs.insert(sk, bytes);
+            }
         }
     }
 
@@ -531,6 +671,12 @@ pub fn extract_vanilla_jar_models_and_tiles(
             }
             let mut rgba = resample_tile_rgba(&decoded_rgba, 16);
 
+            if stem == "grass_block_top" {
+                // Keep untinted grayscale-white copy for `grass_block_snow.json` (used by snowy grass/podzol/mycelium)!
+                let untinted_t = alloc_tile(vec_to_tile1024(&rgba));
+                entity_tiles.insert("grass_block_top_untinted".to_string(), untinted_t);
+            }
+
             if is_tinted_leaf_stem(stem) && is_nearly_grayscale(&rgba) {
                 apply_tint_rgba(&mut rgba, foliage_tint);
             } else if is_tinted_grass_stem(stem) && is_nearly_grayscale(&rgba) {
@@ -599,12 +745,14 @@ pub fn extract_vanilla_jar_models_and_tiles(
                 w_px * sx,
                 14 * sy,
             ));
-            // Front: top 5px lid_front (14,14..14+w,19) + bottom 10px base_front (14,33..14+w,43)
+            // Mojang ChestModel stores FRONT (latch side & trapped red lock outline) at `x=28+w..28+2w`,
+            // BACK at `x=14..14+w`, and BOTH lid (y=14..19) & base (y=33..43) vertically inverted!
+            // Flipping lid & base vertically aligns the dark crease & trapped red halo directly under the 3D latch.
             let mut front_im = RgbaImage::new(16, 16);
-            blit_region(
+            blit_region_flip_v(
                 &mut front_im,
                 &img,
-                14 * sx,
+                (28 + w_px) * sx,
                 14 * sy,
                 w_px * sx,
                 5 * sy,
@@ -613,10 +761,10 @@ pub fn extract_vanilla_jar_models_and_tiles(
                 16,
                 6,
             );
-            blit_region(
+            blit_region_flip_v(
                 &mut front_im,
                 &img,
-                14 * sx,
+                (28 + w_px) * sx,
                 33 * sy,
                 w_px * sx,
                 10 * sy,
@@ -626,12 +774,12 @@ pub fn extract_vanilla_jar_models_and_tiles(
                 10,
             );
             let front_t = alloc_tile(vec_to_tile1024(&front_im.into_raw()));
-            // Back: top 5px lid_back (28+w,14..28+2w,19) + bottom 10px base_back (28+w,33..28+2w,43)
+            // Back: top 5px lid_back (14,14..14+w,19) + bottom 10px base_back (14,33..14+w,43), flipped upright
             let mut back_im = RgbaImage::new(16, 16);
-            blit_region(
+            blit_region_flip_v(
                 &mut back_im,
                 &img,
-                (28 + w_px) * sx,
+                14 * sx,
                 14 * sy,
                 w_px * sx,
                 5 * sy,
@@ -640,10 +788,10 @@ pub fn extract_vanilla_jar_models_and_tiles(
                 16,
                 6,
             );
-            blit_region(
+            blit_region_flip_v(
                 &mut back_im,
                 &img,
-                (28 + w_px) * sx,
+                14 * sx,
                 33 * sy,
                 w_px * sx,
                 10 * sy,
@@ -654,10 +802,10 @@ pub fn extract_vanilla_jar_models_and_tiles(
             );
             let back_t = alloc_tile(vec_to_tile1024(&back_im.into_raw()));
             // Outer side: on `*_left` x=0..14 is transparent seam and opaque outer side is at x=14+w=29;
-            // on `single` & `*_right` opaque outer side is at x=0..14!
+            // on `single` & `*_right` opaque outer side is at x=0..14! Flip vertically to stay upright.
             let side_x = if is_left { (14 + w_px) * sx } else { 0 };
             let mut side_im = RgbaImage::new(16, 16);
-            blit_region(
+            blit_region_flip_v(
                 &mut side_im,
                 &img,
                 side_x,
@@ -669,7 +817,7 @@ pub fn extract_vanilla_jar_models_and_tiles(
                 16,
                 6,
             );
-            blit_region(
+            blit_region_flip_v(
                 &mut side_im,
                 &img,
                 side_x,
@@ -903,6 +1051,184 @@ pub fn extract_vanilla_jar_models_and_tiles(
             let ht = alloc_tile(vec_to_tile1024(&him.into_raw()));
             entity_tiles.insert(format!("hsign_{}", wood), ht);
         }
+
+        // Extract Entity Bell Body textures (`entity/bell/bell_body.png`, 32x32)
+        if let Some(ref bytes) = bell_body_png
+            && let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes)
+        {
+            let img = dyn_im.to_rgba8();
+            let (iw, ih) = img.dimensions();
+            if iw >= 32 && ih >= 32 {
+                let sx = iw / 32;
+                let sy = ih / 32;
+                let body_top = alloc_tile(crop_resize_16(&img, 6 * sx, 0, 6 * sx, 6 * sy));
+                let body_side = alloc_tile(crop_resize_16(&img, 0, 6 * sy, 6 * sx, 7 * sy));
+                let rim_top = alloc_tile(crop_resize_16(&img, 8 * sx, 13 * sy, 8 * sx, 8 * sy));
+                let rim_bot = alloc_tile(crop_resize_16(&img, 16 * sx, 13 * sy, 8 * sx, 8 * sy));
+                let rim_side = alloc_tile(crop_resize_16(&img, 0, 21 * sy, 8 * sx, 2 * sy));
+                entity_tiles.insert("bell_body_top".to_string(), body_top);
+                entity_tiles.insert("bell_body_side".to_string(), body_side);
+                entity_tiles.insert("bell_rim_top".to_string(), rim_top);
+                entity_tiles.insert("bell_rim_bot".to_string(), rim_bot);
+                entity_tiles.insert("bell_rim_side".to_string(), rim_side);
+            }
+        }
+
+        // Extract Entity Shulker Box textures (`entity/shulker/shulker{,_<color>}.png`, 64x64)
+        let mut shulker_keys: Vec<&String> = shulker_pngs.keys().collect();
+        shulker_keys.sort();
+        for stem in shulker_keys {
+            let Some(bytes) = shulker_pngs.get(stem) else {
+                continue;
+            };
+            let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes) else {
+                continue;
+            };
+            let img = dyn_im.to_rgba8();
+            let (iw, ih) = img.dimensions();
+            if iw < 64 || ih < 64 {
+                continue;
+            }
+            let sx = iw / 64;
+            let sy = ih / 64;
+            let color_key = stem.strip_prefix("shulker_").unwrap_or("default");
+            let top_t = alloc_tile(crop_resize_16(&img, 16 * sx, 0, 16 * sx, 16 * sy));
+            let bot_t = alloc_tile(crop_resize_16(&img, 32 * sx, 28 * sy, 16 * sx, 16 * sy));
+            // Closed shulker side composites base lower half (y=44..52 -> dy=8..16) + lid upper/teeth (y=16..28 -> dy=0..12)
+            let mut side_im = RgbaImage::new(16, 16);
+            blit_region(&mut side_im, &img, 0, 44 * sy, 16 * sx, 8 * sy, 0, 8, 16, 8);
+            blit_region_alpha_over(
+                &mut side_im,
+                &img,
+                0,
+                16 * sy,
+                16 * sx,
+                12 * sy,
+                0,
+                0,
+                16,
+                12,
+            );
+            let side_t = alloc_tile(vec_to_tile1024(&side_im.into_raw()));
+            entity_tiles.insert(format!("shulker_{}_top", color_key), top_t);
+            entity_tiles.insert(format!("shulker_{}_side", color_key), side_t);
+            entity_tiles.insert(format!("shulker_{}_bottom", color_key), bot_t);
+        }
+
+        // Extract Entity Banner wood pole/bar (`banner_base.png`) & tinted 16-color woven cloth (`banner/base.png`)
+        if let Some(ref bytes) = banner_base_png
+            && let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes)
+        {
+            let img = dyn_im.to_rgba8();
+            let (iw, ih) = img.dimensions();
+            if iw >= 64 && ih >= 64 {
+                let sx = iw / 64;
+                let sy = ih / 64;
+                let pole_t = alloc_tile(crop_resize_16(&img, 44 * sx, 2 * sy, 2 * sx, 40 * sy));
+                let bar_t = alloc_tile(crop_resize_16(&img, 2 * sx, 44 * sy, 20 * sx, 2 * sy));
+                entity_tiles.insert("banner_pole".to_string(), pole_t);
+                entity_tiles.insert("banner_bar".to_string(), bar_t);
+            }
+        }
+        if let Some(bytes) = banner_cloth_png.as_ref().or(banner_base_png.as_ref())
+            && let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes)
+        {
+            let img = dyn_im.to_rgba8();
+            let (iw, ih) = img.dimensions();
+            if iw >= 64 && ih >= 64 {
+                let sx = iw / 64;
+                let sy = ih / 64;
+                let base_cloth = crop_resize_16(&img, sx, sy, 20 * sx, 40 * sy);
+                for (cname, dye_rgb) in BANNER_DYE_COLORS {
+                    let mut tinted = base_cloth.to_vec();
+                    apply_tint_rgba(&mut tinted, dye_rgb);
+                    let ct = alloc_tile(vec_to_tile1024(&tinted));
+                    entity_tiles.insert(format!("banner_cloth_{}", cname), ct);
+                }
+            }
+        }
+
+        // Extract Entity Mob Skull / Head textures (skeleton, wither_skeleton, zombie, creeper, piglin, dragon, player)
+        for kind in [
+            "skeleton",
+            "wither_skeleton",
+            "zombie",
+            "creeper",
+            "piglin",
+            "dragon",
+            "player",
+        ] {
+            let Some(bytes) = skull_pngs.get(kind) else {
+                continue;
+            };
+            let Ok(dyn_im) = crate::io_guard::decode_image_texture(bytes) else {
+                continue;
+            };
+            let img = dyn_im.to_rgba8();
+            let (iw, ih) = img.dimensions();
+            if kind == "dragon" {
+                if iw < 256 || ih < 256 {
+                    continue;
+                }
+                let sx = iw / 256;
+                let sy = ih / 256;
+                let faces: [(&str, u32, u32, u32, u32); 11] = [
+                    ("top", 128, 30, 16, 16),
+                    ("bottom", 144, 30, 16, 16),
+                    ("right", 112, 46, 16, 16),
+                    ("front", 128, 46, 16, 16),
+                    ("left", 144, 46, 16, 16),
+                    ("back", 160, 46, 16, 16),
+                    ("snout_top", 192, 44, 12, 16),
+                    ("snout_side", 176, 60, 16, 4),
+                    ("snout_front", 192, 60, 12, 4),
+                    ("jaw_side", 176, 81, 16, 4),
+                    ("horn", 0, 6, 6, 4),
+                ];
+                for (fname, rx, ry, rw, rh) in faces {
+                    let t = alloc_tile(crop_resize_16(&img, rx * sx, ry * sy, rw * sx, rh * sy));
+                    entity_tiles.insert(format!("skull_dragon_{}", fname), t);
+                }
+            } else if kind == "piglin" {
+                if iw < 64 || ih < 64 {
+                    continue;
+                }
+                let sx = iw / 64;
+                let sy = ih / 64;
+                let faces: [(&str, u32, u32, u32, u32); 8] = [
+                    ("top", 8, 0, 10, 8),
+                    ("bottom", 18, 0, 10, 8),
+                    ("right", 0, 8, 8, 8),
+                    ("front", 8, 8, 10, 8),
+                    ("left", 18, 8, 8, 8),
+                    ("back", 26, 8, 10, 8),
+                    ("snout", 32, 2, 4, 4),
+                    ("ear", 43, 10, 4, 5),
+                ];
+                for (fname, rx, ry, rw, rh) in faces {
+                    let t = alloc_tile(crop_resize_16(&img, rx * sx, ry * sy, rw * sx, rh * sy));
+                    entity_tiles.insert(format!("skull_piglin_{}", fname), t);
+                }
+            } else {
+                if iw < 64 || ih < 32 {
+                    continue;
+                }
+                let sx = iw / 64;
+                let sy = if ih >= 64 { ih / 64 } else { ih / 32 };
+                let faces: [(&str, u32, u32, u32, u32); 6] = [
+                    ("top", 8, 0, 8, 8),
+                    ("bottom", 16, 0, 8, 8),
+                    ("right", 0, 8, 8, 8),
+                    ("front", 8, 8, 8, 8),
+                    ("left", 16, 8, 8, 8),
+                    ("back", 24, 8, 8, 8),
+                ];
+                for (fname, rx, ry, rw, rh) in faces {
+                    let t = alloc_tile(crop_resize_16(&img, rx * sx, ry * sy, rw * sx, rh * sy));
+                    entity_tiles.insert(format!("skull_{}_{}", kind, fname), t);
+                }
+            }
+        }
     }
 
     // Precompute per-tile alpha classification & average RGB (extended dynamically if HD sub-UV tiles are allocated)
@@ -978,8 +1304,18 @@ pub fn extract_vanilla_jar_models_and_tiles(
                 let mut any_f = false;
                 for (fidx, fopt) in el.faces.iter().enumerate() {
                     let Some(rf) = fopt else { continue };
-                    let Some(&base_tidx) = tex_stem_to_tile.get(&rf.tex_key) else {
+                    let Some(&raw_base_tidx) = tex_stem_to_tile.get(&rf.tex_key) else {
                         continue;
+                    };
+                    // `grass_block_snow.json` (used by snowy grass_block/podzol/mycelium) references
+                    // `grass_block_top` with NO `tintindex` -> swap to untinted snowy grayscale copy!
+                    let base_tidx = if !rf.tint
+                        && rf.tex_key == "minecraft:block/grass_block_top"
+                        && let Some(&untinted) = entity_tiles.get("grass_block_top_untinted")
+                    {
+                        untinted
+                    } else {
+                        raw_base_tidx
                     };
                     let (tidx, face_uv) = if let Some(hd_im) = hd_block_imgs.get(&rf.tex_key)
                         && let Some((sub_tile, new_uv)) = crop_hd_vanilla_sub_uv(hd_im, rf.uv)
@@ -1053,9 +1389,22 @@ pub fn extract_vanilla_jar_models_and_tiles(
                             });
                         }
                     }
+                    let mut el_to = el.to;
+                    // On MC 26.3 JSON standing sign posts (`[7.333, 0, 7.333]..[8.667, 9.333, 8.667]`),
+                    // tuck the open top 0.3px into the solid sign board (`9.333..17.333`) so rotated posts
+                    // never expose a hairline sky crack at the post-to-board seam.
+                    if blk.ends_with("_sign")
+                        && !blk.ends_with("_wall_sign")
+                        && !blk.ends_with("_hanging_sign")
+                        && cfaces[FACE_UP].is_none()
+                        && el.from[1] <= 0.01
+                        && (el.to[1] - 9.33333 / 16.0).abs() < 0.02
+                    {
+                        el_to[1] = 9.65 / 16.0;
+                    }
                     c_elems.push(CompiledElement {
                         from: el.from,
-                        to: el.to,
+                        to: el_to,
                         rot: el.rot,
                         faces: cfaces,
                     });
@@ -1129,4 +1478,153 @@ pub fn extract_vanilla_jar_models_and_tiles(
         },
         grid_cols,
     ))
+}
+
+/// Curated list of authentic vanilla `.png.mcmeta` animated block texture strips to extract at runtime
+/// from the user's local `client.jar` (campfires, sculk sensors, fire, portals, fluids, lanterns, saw).
+const VANILLA_MCMETA_ANIM_STEMS: &[&str] = &[
+    "campfire_fire",
+    "campfire_log_lit",
+    "soul_campfire_fire",
+    "soul_campfire_log_lit",
+    "sculk_sensor_tendril_active",
+    "sculk_sensor_tendril_inactive",
+    "fire_0",
+    "fire_1",
+    "soul_fire_0",
+    "soul_fire_1",
+    "nether_portal",
+    "water_still",
+    "water_flow",
+    "lava_still",
+    "lava_flow",
+    "prismarine",
+    "sea_lantern",
+    "magma",
+    "stonecutter_saw",
+    "respawn_anchor_top",
+    "sculk",
+    "sculk_catalyst_side_bloom",
+    "sculk_catalyst_top_bloom",
+    "sculk_shrieker_inner_top",
+    "sculk_shrieker_can_summon_inner_top",
+    "sculk_vein",
+    "lantern",
+    "soul_lantern",
+    "copper_lantern",
+    "exposed_copper_lantern",
+    "weathered_copper_lantern",
+    "oxidized_copper_lantern",
+];
+
+/// Extract authentic 20 TPS `.png.mcmeta` animated tiles directly from the user's local `client.jar`
+/// (zero Mojang pixel bytes persisted in Git), bound to the active atlas slot indices in `tex_stem_to_tile`.
+pub fn extract_vanilla_jar_animations(
+    jar_bytes: &[u8],
+    tex_stem_to_tile: &HashMap<String, u16>,
+    vanilla_block_tiles: &HashMap<String, (u16, u16, u16, [u8; 3])>,
+) -> Vec<crate::anim_tex::AnimatedTile> {
+    let Ok(mut zf) = ZipArchive::new(Cursor::new(jar_bytes)) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut claimed: HashSet<u16> = HashSet::new();
+
+    for &stem in VANILLA_MCMETA_ANIM_STEMS {
+        let mut target_tiles: Vec<u16> = Vec::new();
+        if let Some(&t) = tex_stem_to_tile.get(&format!("minecraft:block/{}", stem)) {
+            target_tiles.push(t);
+        }
+        // Also bind Pass-1 `atlas_meta.json` slots for water/lava/prismarine/sea_lantern/magma/nether_portal
+        match stem {
+            "water_still" => {
+                if let Some(&(top, _, _, _)) = vanilla_block_tiles.get("water") {
+                    target_tiles.push(top);
+                }
+            }
+            "water_flow" => {
+                if let Some(&(_, side, _, _)) = vanilla_block_tiles.get("water") {
+                    target_tiles.push(side);
+                }
+            }
+            "lava_still" => {
+                if let Some(&(top, _, _, _)) = vanilla_block_tiles.get("lava") {
+                    target_tiles.push(top);
+                }
+            }
+            "lava_flow" => {
+                if let Some(&(_, side, _, _)) = vanilla_block_tiles.get("lava") {
+                    target_tiles.push(side);
+                }
+            }
+            "prismarine" => {
+                if let Some(&(top, _, _, _)) = vanilla_block_tiles.get("prismarine") {
+                    target_tiles.push(top);
+                }
+            }
+            "sea_lantern" => {
+                if let Some(&(top, _, _, _)) = vanilla_block_tiles.get("sea_lantern") {
+                    target_tiles.push(top);
+                }
+            }
+            "magma" => {
+                if let Some(&(top, _, _, _)) = vanilla_block_tiles.get("magma_block") {
+                    target_tiles.push(top);
+                }
+            }
+            "nether_portal" => {
+                if let Some(&(_, side, _, _)) = vanilla_block_tiles.get("nether_portal") {
+                    target_tiles.push(side);
+                }
+            }
+            _ => {}
+        }
+        target_tiles.retain(|t| !claimed.contains(t));
+        if target_tiles.is_empty() {
+            continue;
+        }
+        let png_path = format!("assets/minecraft/textures/block/{}.png", stem);
+        let mcmeta_path = format!("{}.mcmeta", png_path);
+        let png_bytes = match zf.by_name(&png_path) {
+            Ok(e) => read_zip_entry_capped(e, 4_194_304),
+            Err(_) => None,
+        };
+        let Some(png_bytes) = png_bytes else {
+            continue;
+        };
+        let mcmeta_bytes = match zf.by_name(&mcmeta_path) {
+            Ok(e) => read_zip_entry_capped(e, 65_536),
+            Err(_) => None,
+        };
+        let Some(mut parsed) = crate::anim_tex::parse_mcmeta_strip(
+            &png_bytes,
+            mcmeta_bytes.as_deref(),
+            16,
+            &format!("minecraft:{}", stem),
+        ) else {
+            continue;
+        };
+        if matches!(stem, "water_still" | "water_flow") {
+            for f in &mut parsed.frames_rgba {
+                if is_nearly_grayscale(f) {
+                    apply_tint_rgba(f, [63, 118, 228]);
+                }
+            }
+        }
+        let total_ticks: u32 = parsed.schedule.iter().map(|s| s.duration_ticks).sum();
+        for tidx in target_tiles {
+            if claimed.insert(tidx) {
+                out.push(crate::anim_tex::AnimatedTile {
+                    tile_idx: tidx,
+                    name: parsed.name.clone(),
+                    tile_px: parsed.src_tile_px,
+                    interpolate: parsed.interpolate,
+                    total_ticks,
+                    schedule: parsed.schedule.clone(),
+                    frames_rgba: parsed.frames_rgba.clone(),
+                });
+            }
+        }
+    }
+    out
 }

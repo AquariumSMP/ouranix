@@ -65,6 +65,41 @@ pub(super) fn rot_axis_ccw(axis: u8, deg: f32) -> [[f32; 3]; 3] {
     }
 }
 
+/// Canonical `(u_axis, v_axis)` unit vectors for increasing `(s, t)` on each local face `0..5`
+/// matching `box_face_corners` & `default_face_uv`.
+fn face_uv_axes(face_idx: usize) -> ([f32; 3], [f32; 3]) {
+    match face_idx {
+        FACE_UP => ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        FACE_DOWN => ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+        FACE_EAST => ([0.0, 0.0, -1.0], [0.0, -1.0, 0.0]),
+        FACE_WEST => ([0.0, 0.0, 1.0], [0.0, -1.0, 0.0]),
+        FACE_SOUTH => ([1.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+        _ => ([-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]), // FACE_NORTH
+    }
+}
+
+/// Exact Mojang `FaceBakery` `uvlock: true` transform for any axis-aligned blockstate rotation `r_bs`.
+/// Rotates the UV rectangle around `(0.5, 0.5)` and updates `uv_rot` so textures remain upright and
+/// world-space locked across all `x`/`y` 90°-multiple rotations (walls, upside-down stairs, wall buttons, chorus plant).
+fn apply_uvlock(fidx: usize, r_bs: [[f32; 3]; 3], uv: [f32; 4], uv_rot: u8) -> ([f32; 4], u8) {
+    let wface = rotate_cullface(fidx as u8, r_bs) as usize;
+    if wface >= 6 {
+        return (uv, uv_rot);
+    }
+    let (u_loc, _) = face_uv_axes(fidx);
+    let (u_w, v_w) = face_uv_axes(wface);
+    let u_rot = mat3_vec(r_bs, u_loc);
+    let c = (u_rot[0] * u_w[0] + u_rot[1] * u_w[1] + u_rot[2] * u_w[2]).round() as i32;
+    let s = (u_rot[0] * v_w[0] + u_rot[1] * v_w[1] + u_rot[2] * v_w[2]).round() as i32;
+    match (c, s) {
+        (1, 0) => (uv, uv_rot),
+        (-1, 0) => ([1.0 - uv[0], 1.0 - uv[1], 1.0 - uv[2], 1.0 - uv[3]], uv_rot),
+        (0, 1) => ([1.0 - uv[3], uv[0], 1.0 - uv[1], uv[2]], (uv_rot + 3) & 3),
+        (0, -1) => ([uv[1], 1.0 - uv[2], uv[3], 1.0 - uv[0]], (uv_rot + 1) & 3),
+        _ => (uv, uv_rot),
+    }
+}
+
 /// Rotate an axis-aligned face index `0..5` by matrix `m` (returns `255` if not axis-aligned).
 pub(super) fn rotate_cullface(cullface: u8, m: [[f32; 3]; 3]) -> u8 {
     if cullface >= 6 {
@@ -166,30 +201,15 @@ pub(super) fn bake_element(el: &CompiledElement, mref: ModelRefTransform) -> Bak
         (r_elem, t_elem, elem_has_rot)
     };
 
-    // 3. Build per-face descriptors (adjusting cullface and optional uvlock!)
+    // 3. Build per-face descriptors (adjusting cullface and exact Mojang uvlock!)
     let mut faces = [BakedFace::default(); 6];
     for (fidx, fopt) in el.faces.iter().enumerate() {
         let Some(cf) = fopt else { continue };
-        let mut uv_rot = cf.uv_rot;
-        if mref.uvlock && bs_has_rot && !elem_has_rot {
-            // Counter-rotate texture on faces whose plane stayed perpendicular to the blockstate rotation axis
-            if mref.rot_y != 0 && (fidx == FACE_UP || fidx == FACE_DOWN) {
-                let steps = ((mref.rot_y / 90) % 4) as u8;
-                uv_rot = if fidx == FACE_UP {
-                    (uv_rot + 4 - steps) & 3
-                } else {
-                    (uv_rot + steps) & 3
-                };
-            }
-            if mref.rot_x != 0 && (fidx == FACE_EAST || fidx == FACE_WEST) {
-                let steps = ((mref.rot_x / 90) % 4) as u8;
-                uv_rot = if fidx == FACE_EAST {
-                    (uv_rot + steps) & 3
-                } else {
-                    (uv_rot + 4 - steps) & 3
-                };
-            }
-        }
+        let (uv, uv_rot) = if mref.uvlock && bs_has_rot && !elem_has_rot {
+            apply_uvlock(fidx, r_total, cf.uv, cf.uv_rot)
+        } else {
+            (cf.uv, cf.uv_rot)
+        };
         let cull = if elem_has_rot {
             255
         } else if bs_has_rot {
@@ -200,7 +220,7 @@ pub(super) fn bake_element(el: &CompiledElement, mref: ModelRefTransform) -> Bak
         faces[fidx] = BakedFace {
             present: true,
             tile: cf.tile,
-            uv: cf.uv,
+            uv,
             uv_rot,
             tint: cf.tint,
             cullface: cull,
@@ -501,6 +521,15 @@ impl ModBlockModelDef {
         }
 
         if boxes.is_empty() {
+            // Preserve intentionally empty variants (e.g. `pitcher_crop[age=0..2,half=upper]`) as invisible
+            // instead of returning `None` (which falls back to a Pass 1 FullCube)!
+            if self.models.iter().any(|m| !m.elements.is_empty()) {
+                return Some(BakedBlockModel {
+                    boxes: Vec::new(),
+                    casts_shadow: false,
+                    is_opaque_full_cube: false,
+                });
+            }
             return None;
         }
 

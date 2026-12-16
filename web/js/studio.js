@@ -1551,8 +1551,11 @@ function applyBinaryMesh(buf) {
     if (buf.byteLength < 24)
         return;
     const m0 = dv.getUint8(0), m1 = dv.getUint8(1), m2 = dv.getUint8(2), m3 = dv.getUint8(3);
-    // Near Greedy Chunk: "OCH2" (79, 67, 72, 50)
-    if (m0 === 79 && m1 === 67 && m2 === 72 && m3 === 50) {
+    // Near Greedy Chunk: "OCH2" (79, 67, 72, 50 -> 1/32 XYZ) or "OCH3" (79, 67, 72, 51 -> 1/256 XZ, 1/64 Y)
+    if (m0 === 79 && m1 === 67 && m2 === 72 && (m3 === 50 || m3 === 51)) {
+        const isV3 = m3 === 51;
+        const xzScale = isV3 ? (1 / 256) : (1 / 32);
+        const yScale = isV3 ? (1 / 64) : (1 / 32);
         const cx = dv.getInt32(4, true);
         const cz = dv.getInt32(8, true);
         const yOrigin = dv.getInt32(12, true);
@@ -1568,7 +1571,7 @@ function applyBinaryMesh(buf) {
         if (geoOp) {
             entry.op = new THREE.Mesh(geoOp, matOpaque);
             entry.op.position.set(cx * 16 - 2, yOrigin, cz * 16 - 2);
-            entry.op.scale.set(1 / 32, 1 / 32, 1 / 32);
+            entry.op.scale.set(xzScale, yScale, xzScale);
             entry.op.frustumCulled = true;
             opaqueGroup.add(entry.op);
         }
@@ -1576,7 +1579,7 @@ function applyBinaryMesh(buf) {
         if (geoTr) {
             entry.tr = new THREE.Mesh(geoTr, matTrans);
             entry.tr.position.set(cx * 16 - 2, yOrigin, cz * 16 - 2);
-            entry.tr.scale.set(1 / 32, 1 / 32, 1 / 32);
+            entry.tr.scale.set(xzScale, yScale, xzScale);
             entry.tr.renderOrder = 2;
             transGroup.add(entry.tr);
         }

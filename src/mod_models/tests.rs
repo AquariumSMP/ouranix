@@ -361,21 +361,21 @@ fn test_tier2_mod_3d_models_mesher_gpu_and_cpu_raycast() {
     world.set_id(8, 64, 0, cage_id);
     world.set_id(12, 64, 0, furn_id);
     let mesh = mesh_chunk_binary(&world, 0, 0);
-    assert_eq!(&mesh[0..4], b"OCH2");
+    assert_eq!(&mesh[0..4], b"OCH3");
     let op_verts = u32::from_le_bytes([mesh[16], mesh[17], mesh[18], mesh[19]]);
     assert!(
         op_verts >= 100,
         "Expected rich custom 3D mesh vertices, got {}",
         op_verts
     );
-    // Verify overhanging vertex has x_q < 64 (i.e. x < 0.0 relative to chunk origin!)
+    // Verify overhanging vertex has x_q < 512 (i.e. x < 0.0 relative to chunk origin!)
     let mut found_overhang = false;
     let mut found_hi_uv = false;
     for vi in 0..op_verts as usize {
         let off = 24 + vi * 16;
         let xq = u16::from_le_bytes([mesh[off], mesh[off + 1]]);
         let flags = u16::from_le_bytes([mesh[off + 14], mesh[off + 15]]);
-        if xq < 64 {
+        if xq < 512 {
             found_overhang = true;
         }
         if (flags & 16) != 0 {
@@ -384,7 +384,7 @@ fn test_tier2_mod_3d_models_mesher_gpu_and_cpu_raycast() {
     }
     assert!(
         found_overhang,
-        "Expected overhanging roof vertex with x_q < 64 in OCH2!"
+        "Expected overhanging roof vertex with x_q < 512 in OCH3!"
     );
     assert!(
         found_hi_uv,

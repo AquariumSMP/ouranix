@@ -5,11 +5,11 @@ use crate::palette::{
 use crate::world::{World, sec_idx};
 use rayon::prelude::*;
 
-/// Compact 16-byte vertex (8 x u16) for BOTH Greedy-Meshed near chunks (OCH2) & Far LOD Super-Chunks (OLOD)!
+/// Compact 16-byte vertex (8 x u16) for BOTH Greedy-Meshed near chunks (OCH3) & Far LOD Super-Chunks (OLOD)!
 /// Layout per vertex:
-///   [0] x_q: u16   (quantized X relative to chunk/superchunk origin; OCH2: 1/32 blk = 0.5 MC px with +2 blk XZ pad, LOD1: 1/4 blk, LOD2: 1/2 blk)
-///   [1] y_q: u16   (quantized Y relative to y_origin; OCH2: 1/32 blk -> 65535 / 32 = 2,047 blocks vertical span!)
-///   [2] z_q: u16   (quantized Z relative to chunk/superchunk origin; OCH2: 1/32 blk with +2 blk XZ pad)
+///   [0] x_q: u16   (quantized X relative to chunk/superchunk origin; OCH3: 1/256 blk = 1/16 MC px with +2 blk XZ pad, LOD1: 1/4 blk, LOD2: 1/2 blk)
+///   [1] y_q: u16   (quantized Y relative to y_origin; OCH3: 1/64 blk = 1/4 MC px -> 65535 / 64 = 1,023 blocks vertical span!)
+///   [2] z_q: u16   (quantized Z relative to chunk/superchunk origin; OCH3: 1/256 blk with +2 blk XZ pad)
 ///   [3] u_q: u16   (local tiling U in 1/16 tile units -> greedy quads tile crisp 16x16 MC textures!)
 ///   [4] v_q: u16   (local tiling V in 1/16 tile units)
 ///   [5] tile: u16  (MC 1.21.11 atlas tile index)
@@ -69,27 +69,31 @@ struct GreedyCell {
     ao_pack: u8, // 2 bits per corner (4 corners = 8 bits!)
 }
 
-/// Binary wire format `OCH2` (Greedy-Meshed Near Chunk with Compact 16-byte Vertices!):
+/// Binary wire format `OCH3` (Greedy-Meshed Near Chunk with High-Precision 16-byte Vertices!):
 ///   Header (24 bytes LE):
-///     [0..4]   magic = b"OCH2"
+///     [0..4]   magic = b"OCH3"
 ///     [4..8]   cx: i32
 ///     [8..12]  cz: i32
 ///     [12..16] y_origin: i32  (biased by -2 blocks to allow negative model overhang!)
 ///     [16..20] opaque_vert_count: u32
 ///     [20..24] trans_vert_count: u32
-///   Payload (1/32 block precision = 0.5 MC pixel; +2 block XZ pad; bit4 of flags = 1/1024 hi-res UV):
+///   Payload (1/256 block XZ = 1/16 MC px, 1/64 block Y = 1/4 MC px; +2 block XZ pad; bit4 of flags = 1/1024 hi-res UV):
 ///     opaque_verts: [u16; opaque_vert_count * 8]
 ///     trans_verts:  [u16; trans_vert_count  * 8]
 pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
-    const OCH2_PAD: i32 = 2;
-    const OCH2_PAD_Q: u16 = (OCH2_PAD as u16) * 32; // 64
+    const OCH_PAD: i32 = 2;
+    const OCH_XZ_SCALE: u16 = 256;
+    const OCH_Y_SCALE: u16 = 64;
+    const OCH_XZ_SCALE_F: f32 = 256.0;
+    const OCH_Y_SCALE_F: f32 = 64.0;
+    const OCH_PAD_XZ_Q: u16 = (OCH_PAD as u16) * OCH_XZ_SCALE; // 512
     let mut opaque: Vec<u16> = Vec::with_capacity(4096);
     let mut trans: Vec<u16> = Vec::with_capacity(512);
-    let mut y_origin: i32 = -OCH2_PAD;
+    let mut y_origin: i32 = -OCH_PAD;
 
     if let Some(col) = world.chunks.get(&(cx, cz)) {
         if let Some(&first_sy) = col.sections.keys().next() {
-            y_origin = first_sy * 16 - OCH2_PAD;
+            y_origin = first_sy * 16 - OCH_PAD;
         }
         let bx = cx * 16;
         let bz = cz * 16;
@@ -230,7 +234,13 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                 p
                             };
 
-                            let tk = block_tint_kind(&vis.base_name, face_slot);
+                            let tk = if vis.base_name == "grass_block"
+                                && vis.full_spec.contains("snowy=true")
+                            {
+                                0
+                            } else {
+                                block_tint_kind(&vis.base_name, face_slot)
+                            };
                             let tint_id = if tk != 0 {
                                 let bname = world.biome_name(col.get_biome_local(lx, lz));
                                 biome_tint_code(bname, tk)
@@ -298,62 +308,235 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                 ao_mult((cell.ao_pack >> 6) & 3),
                             ];
 
-                            let u0 = (u * 32) as u16;
-                            let u1 = ((u + w) * 32) as u16;
-                            let v0 = (v * 32) as u16;
-                            let v1 = ((v + h) * 32) as u16;
-                            let s0 = (slice * 32) as u16;
-                            let s1 = ((slice + 1) * 32) as u16;
+                            let u0_xz = (u as u16) * OCH_XZ_SCALE;
+                            let u1_xz = ((u + w) as u16) * OCH_XZ_SCALE;
+                            let v0_xz = (v as u16) * OCH_XZ_SCALE;
+                            let v1_xz = ((v + h) as u16) * OCH_XZ_SCALE;
+                            let s0_xz = (slice as u16) * OCH_XZ_SCALE;
+                            let s1_xz = ((slice + 1) as u16) * OCH_XZ_SCALE;
+                            let v0_y = (v as u16) * OCH_Y_SCALE;
+                            let v1_y = ((v + h) as u16) * OCH_Y_SCALE;
+                            let s0_y = (slice as u16) * OCH_Y_SCALE;
+                            let s1_y = ((slice + 1) as u16) * OCH_Y_SCALE;
                             let y_sec_off =
-                                (((base_y - y_origin).max(0) as u32) * 32).min(65535 - 512) as u16;
+                                (((base_y - y_origin).max(0) as u32) * (OCH_Y_SCALE as u32))
+                                    .min(65535 - 1024) as u16;
 
                             let wu = (w * 16) as u16;
                             let hv = (h * 16) as u16;
 
                             // Build 4 CCW vertices [(x_q, y_q, z_q, tu_q, tv_q, ao_idx)]
-                            // Note: X & Z add OCH2_PAD_Q (+2 blocks); Y already has -OCH2_PAD baked into y_origin!
+                            // Note: X & Z add OCH_PAD_XZ_Q (+2 blocks); Y already has -OCH_PAD baked into y_origin!
                             let quad: [(u16, u16, u16, u16, u16, usize); 4] = match nrm_id {
                                 0 => [
                                     // +Y Top: CCW looking from +Y -> (u0,v1), (u1,v1), (u1,v0), (u0,v0)
-                                    (u0 + OCH2_PAD_Q, y_sec_off + s1, v1 + OCH2_PAD_Q, 0, hv, 3),
-                                    (u1 + OCH2_PAD_Q, y_sec_off + s1, v1 + OCH2_PAD_Q, wu, hv, 2),
-                                    (u1 + OCH2_PAD_Q, y_sec_off + s1, v0 + OCH2_PAD_Q, wu, 0, 1),
-                                    (u0 + OCH2_PAD_Q, y_sec_off + s1, v0 + OCH2_PAD_Q, 0, 0, 0),
+                                    (
+                                        u0_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + s1_y,
+                                        v1_xz + OCH_PAD_XZ_Q,
+                                        0,
+                                        hv,
+                                        3,
+                                    ),
+                                    (
+                                        u1_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + s1_y,
+                                        v1_xz + OCH_PAD_XZ_Q,
+                                        wu,
+                                        hv,
+                                        2,
+                                    ),
+                                    (
+                                        u1_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + s1_y,
+                                        v0_xz + OCH_PAD_XZ_Q,
+                                        wu,
+                                        0,
+                                        1,
+                                    ),
+                                    (
+                                        u0_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + s1_y,
+                                        v0_xz + OCH_PAD_XZ_Q,
+                                        0,
+                                        0,
+                                        0,
+                                    ),
                                 ],
                                 1 => [
                                     // -Y Bottom
-                                    (u0 + OCH2_PAD_Q, y_sec_off + s0, v0 + OCH2_PAD_Q, 0, 0, 0),
-                                    (u1 + OCH2_PAD_Q, y_sec_off + s0, v0 + OCH2_PAD_Q, wu, 0, 1),
-                                    (u1 + OCH2_PAD_Q, y_sec_off + s0, v1 + OCH2_PAD_Q, wu, hv, 2),
-                                    (u0 + OCH2_PAD_Q, y_sec_off + s0, v1 + OCH2_PAD_Q, 0, hv, 3),
+                                    (
+                                        u0_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + s0_y,
+                                        v0_xz + OCH_PAD_XZ_Q,
+                                        0,
+                                        0,
+                                        0,
+                                    ),
+                                    (
+                                        u1_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + s0_y,
+                                        v0_xz + OCH_PAD_XZ_Q,
+                                        wu,
+                                        0,
+                                        1,
+                                    ),
+                                    (
+                                        u1_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + s0_y,
+                                        v1_xz + OCH_PAD_XZ_Q,
+                                        wu,
+                                        hv,
+                                        2,
+                                    ),
+                                    (
+                                        u0_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + s0_y,
+                                        v1_xz + OCH_PAD_XZ_Q,
+                                        0,
+                                        hv,
+                                        3,
+                                    ),
                                 ],
                                 2 => [
                                     // +X East: u=z, v=y; CCW -> (z1,y0), (z0,y0), (z0,y1), (z1,y1)
-                                    (s1 + OCH2_PAD_Q, y_sec_off + v0, u1 + OCH2_PAD_Q, 0, hv, 1),
-                                    (s1 + OCH2_PAD_Q, y_sec_off + v0, u0 + OCH2_PAD_Q, wu, hv, 0),
-                                    (s1 + OCH2_PAD_Q, y_sec_off + v1, u0 + OCH2_PAD_Q, wu, 0, 3),
-                                    (s1 + OCH2_PAD_Q, y_sec_off + v1, u1 + OCH2_PAD_Q, 0, 0, 2),
+                                    (
+                                        s1_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v0_y,
+                                        u1_xz + OCH_PAD_XZ_Q,
+                                        0,
+                                        hv,
+                                        1,
+                                    ),
+                                    (
+                                        s1_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v0_y,
+                                        u0_xz + OCH_PAD_XZ_Q,
+                                        wu,
+                                        hv,
+                                        0,
+                                    ),
+                                    (
+                                        s1_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v1_y,
+                                        u0_xz + OCH_PAD_XZ_Q,
+                                        wu,
+                                        0,
+                                        3,
+                                    ),
+                                    (
+                                        s1_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v1_y,
+                                        u1_xz + OCH_PAD_XZ_Q,
+                                        0,
+                                        0,
+                                        2,
+                                    ),
                                 ],
                                 3 => [
                                     // -X West: CCW -> (z0,y0), (z1,y0), (z1,y1), (z0,y1)
-                                    (s0 + OCH2_PAD_Q, y_sec_off + v0, u0 + OCH2_PAD_Q, 0, hv, 0),
-                                    (s0 + OCH2_PAD_Q, y_sec_off + v0, u1 + OCH2_PAD_Q, wu, hv, 1),
-                                    (s0 + OCH2_PAD_Q, y_sec_off + v1, u1 + OCH2_PAD_Q, wu, 0, 2),
-                                    (s0 + OCH2_PAD_Q, y_sec_off + v1, u0 + OCH2_PAD_Q, 0, 0, 3),
+                                    (
+                                        s0_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v0_y,
+                                        u0_xz + OCH_PAD_XZ_Q,
+                                        0,
+                                        hv,
+                                        0,
+                                    ),
+                                    (
+                                        s0_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v0_y,
+                                        u1_xz + OCH_PAD_XZ_Q,
+                                        wu,
+                                        hv,
+                                        1,
+                                    ),
+                                    (
+                                        s0_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v1_y,
+                                        u1_xz + OCH_PAD_XZ_Q,
+                                        wu,
+                                        0,
+                                        2,
+                                    ),
+                                    (
+                                        s0_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v1_y,
+                                        u0_xz + OCH_PAD_XZ_Q,
+                                        0,
+                                        0,
+                                        3,
+                                    ),
                                 ],
                                 4 => [
                                     // +Z South: u=x, v=y; CCW -> (x0,y0), (x1,y0), (x1,y1), (x0,y1)
-                                    (u0 + OCH2_PAD_Q, y_sec_off + v0, s1 + OCH2_PAD_Q, 0, hv, 0),
-                                    (u1 + OCH2_PAD_Q, y_sec_off + v0, s1 + OCH2_PAD_Q, wu, hv, 1),
-                                    (u1 + OCH2_PAD_Q, y_sec_off + v1, s1 + OCH2_PAD_Q, wu, 0, 2),
-                                    (u0 + OCH2_PAD_Q, y_sec_off + v1, s1 + OCH2_PAD_Q, 0, 0, 3),
+                                    (
+                                        u0_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v0_y,
+                                        s1_xz + OCH_PAD_XZ_Q,
+                                        0,
+                                        hv,
+                                        0,
+                                    ),
+                                    (
+                                        u1_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v0_y,
+                                        s1_xz + OCH_PAD_XZ_Q,
+                                        wu,
+                                        hv,
+                                        1,
+                                    ),
+                                    (
+                                        u1_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v1_y,
+                                        s1_xz + OCH_PAD_XZ_Q,
+                                        wu,
+                                        0,
+                                        2,
+                                    ),
+                                    (
+                                        u0_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v1_y,
+                                        s1_xz + OCH_PAD_XZ_Q,
+                                        0,
+                                        0,
+                                        3,
+                                    ),
                                 ],
                                 _ => [
                                     // -Z North: CCW -> (x1,y0), (x0,y0), (x0,y1), (x1,y1)
-                                    (u1 + OCH2_PAD_Q, y_sec_off + v0, s0 + OCH2_PAD_Q, 0, hv, 1),
-                                    (u0 + OCH2_PAD_Q, y_sec_off + v0, s0 + OCH2_PAD_Q, wu, hv, 0),
-                                    (u0 + OCH2_PAD_Q, y_sec_off + v1, s0 + OCH2_PAD_Q, wu, 0, 3),
-                                    (u1 + OCH2_PAD_Q, y_sec_off + v1, s0 + OCH2_PAD_Q, 0, 0, 2),
+                                    (
+                                        u1_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v0_y,
+                                        s0_xz + OCH_PAD_XZ_Q,
+                                        0,
+                                        hv,
+                                        1,
+                                    ),
+                                    (
+                                        u0_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v0_y,
+                                        s0_xz + OCH_PAD_XZ_Q,
+                                        wu,
+                                        hv,
+                                        0,
+                                    ),
+                                    (
+                                        u0_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v1_y,
+                                        s0_xz + OCH_PAD_XZ_Q,
+                                        wu,
+                                        0,
+                                        3,
+                                    ),
+                                    (
+                                        u1_xz + OCH_PAD_XZ_Q,
+                                        y_sec_off + v1_y,
+                                        s0_xz + OCH_PAD_XZ_Q,
+                                        0,
+                                        0,
+                                        2,
+                                    ),
                                 ],
                             };
 
@@ -449,6 +632,137 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                         let occ_zn = is_occluder(id_zn);
                         let nb6 = [id_yp, id_yn, id_xp, id_xn, id_zp, id_zn];
                         let occ6 = [occ_yp, occ_yn, occ_xp, occ_xn, occ_zp, occ_zn];
+
+                        // Emit waterlogged static water BEFORE translucent Pass 2 geometry (e.g. stained glass panes)
+                        // so translucent glass blends cleanly over water instead of popping out at the water rim!
+                        if vis.is_waterlogged {
+                            let is_water_nb = |dx: i32, dy: i32, dz: i32| -> bool {
+                                let nid = get_local(lxi + dx, wy + dy, lzi + dz);
+                                if nid == 0 {
+                                    return false;
+                                }
+                                let nv = world.palette.vis(nid);
+                                nv.is_water || nv.is_waterlogged
+                            };
+                            let w_up = is_water_nb(0, 1, 0);
+                            let w_dn = is_water_nb(0, -1, 0);
+                            let w_xp = is_water_nb(1, 0, 0);
+                            let w_xn = is_water_nb(-1, 0, 0);
+                            let w_zp = is_water_nb(0, 0, 1);
+                            let w_zn = is_water_nb(0, 0, -1);
+                            let wh: f32 = if w_up { 1.0 } else { 8.0 / 9.0 };
+                            let w_tile = world.palette.water_tile();
+                            let mut push_wv =
+                                |c: [f32; 3], luv: [f32; 2], shade: f32, nrm_id: u8| {
+                                    let xq = ((lx as f32 + c[0] + OCH_PAD as f32) * OCH_XZ_SCALE_F)
+                                        .round()
+                                        .clamp(0.0, 65535.0)
+                                        as u16;
+                                    let yq = ((y_blk_off + c[1]) * OCH_Y_SCALE_F)
+                                        .round()
+                                        .clamp(0.0, 65535.0)
+                                        as u16;
+                                    let zq = ((lz as f32 + c[2] + OCH_PAD as f32) * OCH_XZ_SCALE_F)
+                                        .round()
+                                        .clamp(0.0, 65535.0)
+                                        as u16;
+                                    let uq = (luv[0].clamp(0.0, 1.0) * 16.0).round() as u16;
+                                    let vq = (luv[1].clamp(0.0, 1.0) * 16.0).round() as u16;
+                                    let meta = pack_meta(shade, nrm_id, true, false);
+                                    push_vert16(
+                                        &mut trans,
+                                        [xq, yq, zq],
+                                        [uq, vq],
+                                        w_tile,
+                                        meta,
+                                        1u16,
+                                    );
+                                };
+                            // Single top quad (matTrans already uses THREE.DoubleSide; avoids double-alpha top glitch!)
+                            if !w_up {
+                                let tc = [
+                                    [0.0, wh, 1.0],
+                                    [1.0, wh, 1.0],
+                                    [1.0, wh, 0.0],
+                                    [0.0, wh, 0.0],
+                                ];
+                                let tu = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+                                for &i in &[0, 1, 2, 0, 2, 3] {
+                                    push_wv(tc[i], tu[i], 1.00, 0);
+                                }
+                            }
+                            if !w_dn && !occ_yn {
+                                let bc = [
+                                    [0.0, 0.0, 0.0],
+                                    [1.0, 0.0, 0.0],
+                                    [1.0, 0.0, 1.0],
+                                    [0.0, 0.0, 1.0],
+                                ];
+                                let bu = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+                                for &i in &[0, 1, 2, 0, 2, 3] {
+                                    push_wv(bc[i], bu[i], 0.58, 1);
+                                }
+                            }
+                            type WaterSideDef = (bool, u8, f32, [[f32; 3]; 4], [[f32; 2]; 4]);
+                            let w_sides: [WaterSideDef; 4] = [
+                                (
+                                    w_xp || occ_xp,
+                                    2,
+                                    0.86,
+                                    [
+                                        [1.0, 0.0, 1.0],
+                                        [1.0, 0.0, 0.0],
+                                        [1.0, wh, 0.0],
+                                        [1.0, wh, 1.0],
+                                    ],
+                                    [[0.0, 1.0], [1.0, 1.0], [1.0, 1.0 - wh], [0.0, 1.0 - wh]],
+                                ),
+                                (
+                                    w_xn || occ_xn,
+                                    3,
+                                    0.80,
+                                    [
+                                        [0.0, 0.0, 0.0],
+                                        [0.0, 0.0, 1.0],
+                                        [0.0, wh, 1.0],
+                                        [0.0, wh, 0.0],
+                                    ],
+                                    [[0.0, 1.0], [1.0, 1.0], [1.0, 1.0 - wh], [0.0, 1.0 - wh]],
+                                ),
+                                (
+                                    w_zp || occ_zp,
+                                    4,
+                                    0.90,
+                                    [
+                                        [0.0, 0.0, 1.0],
+                                        [1.0, 0.0, 1.0],
+                                        [1.0, wh, 1.0],
+                                        [0.0, wh, 1.0],
+                                    ],
+                                    [[0.0, 1.0], [1.0, 1.0], [1.0, 1.0 - wh], [0.0, 1.0 - wh]],
+                                ),
+                                (
+                                    w_zn || occ_zn,
+                                    5,
+                                    0.74,
+                                    [
+                                        [1.0, 0.0, 0.0],
+                                        [0.0, 0.0, 0.0],
+                                        [0.0, wh, 0.0],
+                                        [1.0, wh, 0.0],
+                                    ],
+                                    [[0.0, 1.0], [1.0, 1.0], [1.0, 1.0 - wh], [0.0, 1.0 - wh]],
+                                ),
+                            ];
+                            for (culled, nrm_id, shade, sc, su) in w_sides {
+                                if culled {
+                                    continue;
+                                }
+                                for &i in &[0, 1, 2, 0, 2, 3] {
+                                    push_wv(sc[i], su[i], shade, nrm_id);
+                                }
+                            }
+                        }
 
                         if is_pass2_geom {
                             let live_baked_opt = if let Some(cc) = copycat_be {
@@ -610,15 +924,17 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                         let mut push_mv = |ci: usize| {
                                             let c = corners_w[ci];
                                             let uv = uvs_w[ci];
-                                            let xq = ((lx as f32 + c[0] + OCH2_PAD as f32) * 32.0)
+                                            let xq = ((lx as f32 + c[0] + OCH_PAD as f32)
+                                                * OCH_XZ_SCALE_F)
                                                 .round()
                                                 .clamp(0.0, 65535.0)
                                                 as u16;
-                                            let yq = ((y_blk_off + c[1]) * 32.0)
+                                            let yq = ((y_blk_off + c[1]) * OCH_Y_SCALE_F)
                                                 .round()
                                                 .clamp(0.0, 65535.0)
                                                 as u16;
-                                            let zq = ((lz as f32 + c[2] + OCH2_PAD as f32) * 32.0)
+                                            let zq = ((lz as f32 + c[2] + OCH_PAD as f32)
+                                                * OCH_XZ_SCALE_F)
                                                 .round()
                                                 .clamp(0.0, 65535.0)
                                                 as u16;
@@ -760,17 +1076,17 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                             let mut push_iv = |ci: usize| {
                                                 let c = corners[ci];
                                                 let uv = uvs[ci];
-                                                let xq = ((lx as f32 + c[0] + OCH2_PAD as f32)
-                                                    * 32.0)
+                                                let xq = ((lx as f32 + c[0] + OCH_PAD as f32)
+                                                    * OCH_XZ_SCALE_F)
                                                     .round()
                                                     .clamp(0.0, 65535.0)
                                                     as u16;
-                                                let yq = ((y_blk_off + c[1]) * 32.0)
+                                                let yq = ((y_blk_off + c[1]) * OCH_Y_SCALE_F)
                                                     .round()
                                                     .clamp(0.0, 65535.0)
                                                     as u16;
-                                                let zq = ((lz as f32 + c[2] + OCH2_PAD as f32)
-                                                    * 32.0)
+                                                let zq = ((lz as f32 + c[2] + OCH_PAD as f32)
+                                                    * OCH_XZ_SCALE_F)
                                                     .round()
                                                     .clamp(0.0, 65535.0)
                                                     as u16;
@@ -857,15 +1173,17 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                          tile: u16,
                                          shade: f32,
                                          nrm_id: u8| {
-                                            let xq = ((lx as f32 + c[0] + OCH2_PAD as f32) * 32.0)
+                                            let xq = ((lx as f32 + c[0] + OCH_PAD as f32)
+                                                * OCH_XZ_SCALE_F)
                                                 .round()
                                                 .clamp(0.0, 65535.0)
                                                 as u16;
-                                            let yq = ((y_blk_off + c[1]) * 32.0)
+                                            let yq = ((y_blk_off + c[1]) * OCH_Y_SCALE_F)
                                                 .round()
                                                 .clamp(0.0, 65535.0)
                                                 as u16;
-                                            let zq = ((lz as f32 + c[2] + OCH2_PAD as f32) * 32.0)
+                                            let zq = ((lz as f32 + c[2] + OCH_PAD as f32)
+                                                * OCH_XZ_SCALE_F)
                                                 .round()
                                                 .clamp(0.0, 65535.0)
                                                 as u16;
@@ -900,19 +1218,9 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                             for &i in &[0, 1, 2, 0, 2, 3] {
                                                 push_fv(tc[i], tu[i], top_tile, 1.00, 0);
                                             }
-                                            if vis.transparent {
-                                                for &i in &[0, 2, 1, 0, 3, 2] {
-                                                    push_fv(tc[i], tu[i], top_tile, 0.85, 1);
-                                                }
-                                            }
                                         } else {
                                             for &i in &[0, 1, 3, 1, 2, 3] {
                                                 push_fv(tc[i], tu[i], top_tile, 1.00, 0);
-                                            }
-                                            if vis.transparent {
-                                                for &i in &[0, 3, 1, 1, 3, 2] {
-                                                    push_fv(tc[i], tu[i], top_tile, 0.85, 1);
-                                                }
                                             }
                                         }
                                     }
@@ -1029,14 +1337,17 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                     let shade = if vis.emissive { 1.18 } else { 0.94 };
                                     let meta = pack_meta(shade, 0, false, vis.emissive);
                                     let mut push_cv = |c: [f32; 3], uv: [f32; 2]| {
-                                        let xq = ((lx as f32 + c[0] + OCH2_PAD as f32) * 32.0)
+                                        let xq = ((lx as f32 + c[0] + OCH_PAD as f32)
+                                            * OCH_XZ_SCALE_F)
                                             .round()
                                             .clamp(0.0, 65535.0)
                                             as u16;
-                                        let yq =
-                                            ((y_blk_off + c[1]) * 32.0).round().clamp(0.0, 65535.0)
-                                                as u16;
-                                        let zq = ((lz as f32 + c[2] + OCH2_PAD as f32) * 32.0)
+                                        let yq = ((y_blk_off + c[1]) * OCH_Y_SCALE_F)
+                                            .round()
+                                            .clamp(0.0, 65535.0)
+                                            as u16;
+                                        let zq = ((lz as f32 + c[2] + OCH_PAD as f32)
+                                            * OCH_XZ_SCALE_F)
                                             .round()
                                             .clamp(0.0, 65535.0)
                                             as u16;
@@ -1093,14 +1404,17 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                     );
                                     let meta_bot = pack_meta(0.76, 1, false, vis.emissive);
                                     let mut push_gv = |c: [f32; 3], uv: [f32; 2], m: u16| {
-                                        let xq = ((lx as f32 + c[0] + OCH2_PAD as f32) * 32.0)
+                                        let xq = ((lx as f32 + c[0] + OCH_PAD as f32)
+                                            * OCH_XZ_SCALE_F)
                                             .round()
                                             .clamp(0.0, 65535.0)
                                             as u16;
-                                        let yq =
-                                            ((y_blk_off + c[1]) * 32.0).round().clamp(0.0, 65535.0)
-                                                as u16;
-                                        let zq = ((lz as f32 + c[2] + OCH2_PAD as f32) * 32.0)
+                                        let yq = ((y_blk_off + c[1]) * OCH_Y_SCALE_F)
+                                            .round()
+                                            .clamp(0.0, 65535.0)
+                                            as u16;
+                                        let zq = ((lz as f32 + c[2] + OCH_PAD as f32)
+                                            * OCH_XZ_SCALE_F)
                                             .round()
                                             .clamp(0.0, 65535.0)
                                             as u16;
@@ -1293,7 +1607,13 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                                 vis.is_water,
                                                 vis.emissive,
                                             );
-                                            let tk = block_tint_kind(&vis.base_name, face_slot);
+                                            let tk = if vis.base_name == "grass_block"
+                                                && vis.full_spec.contains("snowy=true")
+                                            {
+                                                0
+                                            } else {
+                                                block_tint_kind(&vis.base_name, face_slot)
+                                            };
                                             let tint_id = if tk != 0 {
                                                 biome_tint_code(
                                                     world.biome_name(col.get_biome_local(lx, lz)),
@@ -1306,17 +1626,17 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                             let mut push_sv = |ci: usize| {
                                                 let c = corners[ci];
                                                 let luv = luvs[ci];
-                                                let xq = ((lx as f32 + c[0] + OCH2_PAD as f32)
-                                                    * 32.0)
+                                                let xq = ((lx as f32 + c[0] + OCH_PAD as f32)
+                                                    * OCH_XZ_SCALE_F)
                                                     .round()
                                                     .clamp(0.0, 65535.0)
                                                     as u16;
-                                                let yq = ((y_blk_off + c[1]) * 32.0)
+                                                let yq = ((y_blk_off + c[1]) * OCH_Y_SCALE_F)
                                                     .round()
                                                     .clamp(0.0, 65535.0)
                                                     as u16;
-                                                let zq = ((lz as f32 + c[2] + OCH2_PAD as f32)
-                                                    * 32.0)
+                                                let zq = ((lz as f32 + c[2] + OCH_PAD as f32)
+                                                    * OCH_XZ_SCALE_F)
                                                     .round()
                                                     .clamp(0.0, 65535.0)
                                                     as u16;
@@ -1344,137 +1664,6 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
                                 }
                             }
                         }
-
-                        // Pillar 2: translucent static water overlay for ANY `waterlogged=true` block
-                        // (stairs, slabs, grates, trapdoors, fences, walls, shelves, lanterns, campfires, etc.)
-                        if vis.is_waterlogged {
-                            let is_water_nb = |dx: i32, dy: i32, dz: i32| -> bool {
-                                let nid = get_local(lxi + dx, wy + dy, lzi + dz);
-                                if nid == 0 {
-                                    return false;
-                                }
-                                let nv = world.palette.vis(nid);
-                                nv.is_water || nv.is_waterlogged
-                            };
-                            let w_up = is_water_nb(0, 1, 0);
-                            let w_dn = is_water_nb(0, -1, 0);
-                            let w_xp = is_water_nb(1, 0, 0);
-                            let w_xn = is_water_nb(-1, 0, 0);
-                            let w_zp = is_water_nb(0, 0, 1);
-                            let w_zn = is_water_nb(0, 0, -1);
-                            let wh: f32 = if w_up { 1.0 } else { 8.0 / 9.0 };
-                            let w_tile = world.palette.water_tile();
-                            let mut push_wv =
-                                |c: [f32; 3], luv: [f32; 2], shade: f32, nrm_id: u8| {
-                                    let xq = ((lx as f32 + c[0] + OCH2_PAD as f32) * 32.0)
-                                        .round()
-                                        .clamp(0.0, 65535.0)
-                                        as u16;
-                                    let yq = ((y_blk_off + c[1]) * 32.0).round().clamp(0.0, 65535.0)
-                                        as u16;
-                                    let zq = ((lz as f32 + c[2] + OCH2_PAD as f32) * 32.0)
-                                        .round()
-                                        .clamp(0.0, 65535.0)
-                                        as u16;
-                                    let uq = (luv[0].clamp(0.0, 1.0) * 16.0).round() as u16;
-                                    let vq = (luv[1].clamp(0.0, 1.0) * 16.0).round() as u16;
-                                    let meta = pack_meta(shade, nrm_id, true, false);
-                                    push_vert16(
-                                        &mut trans,
-                                        [xq, yq, zq],
-                                        [uq, vq],
-                                        w_tile,
-                                        meta,
-                                        1u16,
-                                    );
-                                };
-                            if !w_up {
-                                let tc = [
-                                    [0.0, wh, 1.0],
-                                    [1.0, wh, 1.0],
-                                    [1.0, wh, 0.0],
-                                    [0.0, wh, 0.0],
-                                ];
-                                let tu = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
-                                for &i in &[0, 1, 2, 0, 2, 3] {
-                                    push_wv(tc[i], tu[i], 1.00, 0);
-                                }
-                                for &i in &[0, 2, 1, 0, 3, 2] {
-                                    push_wv(tc[i], tu[i], 0.85, 1);
-                                }
-                            }
-                            if !w_dn && !occ_yn {
-                                let bc = [
-                                    [0.0, 0.0, 0.0],
-                                    [1.0, 0.0, 0.0],
-                                    [1.0, 0.0, 1.0],
-                                    [0.0, 0.0, 1.0],
-                                ];
-                                let bu = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-                                for &i in &[0, 1, 2, 0, 2, 3] {
-                                    push_wv(bc[i], bu[i], 0.58, 1);
-                                }
-                            }
-                            type WaterSideDef = (bool, u8, f32, [[f32; 3]; 4], [[f32; 2]; 4]);
-                            let w_sides: [WaterSideDef; 4] = [
-                                (
-                                    w_xp || occ_xp,
-                                    2,
-                                    0.86,
-                                    [
-                                        [1.0, 0.0, 1.0],
-                                        [1.0, 0.0, 0.0],
-                                        [1.0, wh, 0.0],
-                                        [1.0, wh, 1.0],
-                                    ],
-                                    [[0.0, 1.0], [1.0, 1.0], [1.0, 1.0 - wh], [0.0, 1.0 - wh]],
-                                ),
-                                (
-                                    w_xn || occ_xn,
-                                    3,
-                                    0.80,
-                                    [
-                                        [0.0, 0.0, 0.0],
-                                        [0.0, 0.0, 1.0],
-                                        [0.0, wh, 1.0],
-                                        [0.0, wh, 0.0],
-                                    ],
-                                    [[0.0, 1.0], [1.0, 1.0], [1.0, 1.0 - wh], [0.0, 1.0 - wh]],
-                                ),
-                                (
-                                    w_zp || occ_zp,
-                                    4,
-                                    0.90,
-                                    [
-                                        [0.0, 0.0, 1.0],
-                                        [1.0, 0.0, 1.0],
-                                        [1.0, wh, 1.0],
-                                        [0.0, wh, 1.0],
-                                    ],
-                                    [[0.0, 1.0], [1.0, 1.0], [1.0, 1.0 - wh], [0.0, 1.0 - wh]],
-                                ),
-                                (
-                                    w_zn || occ_zn,
-                                    5,
-                                    0.74,
-                                    [
-                                        [1.0, 0.0, 0.0],
-                                        [0.0, 0.0, 0.0],
-                                        [0.0, wh, 0.0],
-                                        [1.0, wh, 0.0],
-                                    ],
-                                    [[0.0, 1.0], [1.0, 1.0], [1.0, 1.0 - wh], [0.0, 1.0 - wh]],
-                                ),
-                            ];
-                            for (culled, nrm_id, shade, sc, su) in w_sides {
-                                if culled {
-                                    continue;
-                                }
-                                for &i in &[0, 1, 2, 0, 2, 3] {
-                                    push_wv(sc[i], su[i], shade, nrm_id);
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -1484,7 +1673,7 @@ pub fn mesh_chunk_binary(world: &World, cx: i32, cz: i32) -> Vec<u8> {
     let op_verts = (opaque.len() / 8) as u32;
     let tr_verts = (trans.len() / 8) as u32;
     let mut buf = Vec::with_capacity(24 + (opaque.len() + trans.len()) * 2);
-    buf.extend_from_slice(b"OCH2");
+    buf.extend_from_slice(b"OCH3");
     buf.extend_from_slice(&cx.to_le_bytes());
     buf.extend_from_slice(&cz.to_le_bytes());
     buf.extend_from_slice(&y_origin.to_le_bytes());
