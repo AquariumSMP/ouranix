@@ -664,6 +664,8 @@ pub struct HistoryNodeInfo {
 pub struct WorldInfo {
     pub name: String,
     pub mc_version: String,
+    /// Litematica format version written for `mc_version` (`McVersion::default_litematic_version`).
+    pub litematic_version: i32,
     pub mod_loader: String,
     pub min_y_limit: i32,
     pub max_y_limit: i32,

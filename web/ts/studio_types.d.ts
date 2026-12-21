@@ -13,7 +13,7 @@ export interface Annotation {
   x1?: number | null; y1?: number | null; z1?: number | null;
 }
 export interface WorldInfo {
-  name: string; mc_version: string; undo_depth: number; chunk_count: number;
+  name: string; mc_version: string; litematic_version?: number; undo_depth: number; chunk_count: number;
   bounds?: Bounds | null; region_locks?: Region[];
 }
 export interface Workflow {
@@ -137,7 +137,7 @@ export type StudioMessage =
 export type ApiReply<T extends object> =
   | ({ ok: true; error?: string } & T)
   | ({ ok?: false; error?: string } & Partial<T>);
-export interface VersionChange { mc_version: string; converted_blocks: number; substitutions: Record<string, unknown>; data_version: number }
+export interface VersionChange { mc_version: string; converted_blocks: number; substitutions: Record<string, unknown>; data_version: number; litematic_version?: number; warnings?: string[] }
 export interface LibraryList { assets: LibraryAsset[]; total: number; categories: Record<string, number> }
 export interface Mods extends AtlasChange { mods: ModInfo[]; total_mods: number; total_mod_blocks: number; atlas_px: number }
 export interface ModImport extends AtlasChange { imported: {mod_info: ModInfo; blocks_added: number}[]; total_mod_blocks: number }

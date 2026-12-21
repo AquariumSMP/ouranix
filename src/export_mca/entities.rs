@@ -26,7 +26,6 @@ pub(super) fn write_custom_be_fields(
                 } else {
                     cd.text_color.as_str()
                 };
-                b.byte("is_waxed", 1);
                 let write_line = |buf: &mut NbtBuf, line: &str| {
                     if ver.uses_json_text_components() {
                         let j = serde_json::to_string(&serde_json::json!({ "text": line }))
@@ -36,24 +35,37 @@ pub(super) fn write_custom_be_fields(
                         buf.write_str_raw(line);
                     }
                 };
-                b.start_compound("front_text");
-                b.string("color", col);
-                b.byte("has_glowing_text", if cd.glowing { 1 } else { 0 });
-                b.start_list("messages", 8, 4);
-                for i in 0..4 {
-                    let line = cd.front_lines.get(i).map(|s| s.as_str()).unwrap_or("");
-                    write_line(b, line);
+                if !ver.uses_front_back_sign_text() {
+                    // MC <= 1.19.4: single-sided `Text1..Text4` (JSON strings) + `Color` + `GlowingText`
+                    for i in 0..4 {
+                        let line = cd.front_lines.get(i).map(|s| s.as_str()).unwrap_or("");
+                        let j = serde_json::to_string(&serde_json::json!({ "text": line }))
+                            .unwrap_or_else(|_| "\"\"".into());
+                        b.string(&format!("Text{}", i + 1), &j);
+                    }
+                    b.string("Color", col);
+                    b.byte("GlowingText", if cd.glowing { 1 } else { 0 });
+                } else {
+                    b.byte("is_waxed", 1);
+                    b.start_compound("front_text");
+                    b.string("color", col);
+                    b.byte("has_glowing_text", if cd.glowing { 1 } else { 0 });
+                    b.start_list("messages", 8, 4);
+                    for i in 0..4 {
+                        let line = cd.front_lines.get(i).map(|s| s.as_str()).unwrap_or("");
+                        write_line(b, line);
+                    }
+                    b.end_compound();
+                    b.start_compound("back_text");
+                    b.string("color", col);
+                    b.byte("has_glowing_text", if cd.glowing { 1 } else { 0 });
+                    b.start_list("messages", 8, 4);
+                    for i in 0..4 {
+                        let line = cd.back_lines.get(i).map(|s| s.as_str()).unwrap_or("");
+                        write_line(b, line);
+                    }
+                    b.end_compound();
                 }
-                b.end_compound();
-                b.start_compound("back_text");
-                b.string("color", col);
-                b.byte("has_glowing_text", if cd.glowing { 1 } else { 0 });
-                b.start_list("messages", 8, 4);
-                for i in 0..4 {
-                    let line = cd.back_lines.get(i).map(|s| s.as_str()).unwrap_or("");
-                    write_line(b, line);
-                }
-                b.end_compound();
             }
             "minecraft:banner" => {
                 if ver.uses_legacy_banner_patterns() {
@@ -543,7 +555,11 @@ pub(super) fn write_vanilla_entity_fields(
             } else {
                 format!("minecraft:{}", raw_var)
             };
-            b.string("variant", &norm_var);
+            if ver.uses_painting_variant() {
+                b.string("variant", &norm_var);
+            } else {
+                b.string("Motive", &norm_var);
+            }
         }
         "armor_stand" => {
             b.byte("Invisible", if ve.invisible { 1 } else { 0 });

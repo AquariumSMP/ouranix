@@ -1802,7 +1802,8 @@ fn sanitize_mc_text_color(raw: &str) -> String {
 /// Invisible Fixed Item Frames, and Poseable Invisible/Small Armor Stands!
 pub fn generate_creative_mcfunction(w: &World, req: &DisplayMcFunctionReq) -> String {
     let ver = w.mc_version;
-    let is_120 = matches!(ver, McVersion::V1_20_1);
+    // `Count:1b` byte item stacks (every version up to and including 1.20.1)
+    let is_120 = ver.uses_legacy_item_count();
     let is_1215_plus = matches!(ver, McVersion::V1_21_11 | McVersion::V26_3);
     let preset = req.preset.trim().to_lowercase();
     let mut lines: Vec<String> = Vec::new();

@@ -448,6 +448,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/render/card", post(api_render_showcase_card))
         .route("/api/render/cutaway", post(api_render_cutaway_plan))
         .route("/api/studio/job/{id}", get(api_studio_job))
+        .route("/api/sky_presets", get(api_sky_presets_list))
+        .route(
+            "/api/sky_presets/{name}",
+            axum::routing::put(api_sky_preset_put).delete(api_sky_preset_delete),
+        )
         .route(
             "/api/studio/export_camera_path",
             post(api_studio_export_camera_path),

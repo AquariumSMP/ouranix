@@ -11,7 +11,6 @@ pub(super) async fn dispatch(
     args: &Value,
     arg_world: Option<&str>,
 ) -> Result<Value, String> {
-    let _ = arg_world;
     match tool {
         "ouranix_import_mod" => {
             let action = args
@@ -29,6 +28,18 @@ pub(super) async fn dispatch(
                         "import_mod".to_string()
                     }
                 });
+
+            if action == "import_mod" {
+                let ver = state
+                    .workflows
+                    .get_or_create(arg_world, None)
+                    .world
+                    .read()
+                    .mc_version;
+                if let Some(msg) = ver.export_refusal("mod import") {
+                    return Err(msg);
+                }
+            }
 
             match action.as_str() {
                 "list_resource_packs" => {

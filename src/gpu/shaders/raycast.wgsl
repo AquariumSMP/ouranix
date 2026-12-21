@@ -38,6 +38,14 @@ struct Uniforms {
     tile_cfg: vec4<u32>,
     lights_pos: array<vec4<f32>, 64>,
     lights_col: array<vec4<f32>, 64>,
+    // Sky preset (all zero = disabled): zenith+enabled(1, 2=moon), horizon+stars, ground+clouds,
+    // fog rgb+density, sun rgb+size, ambient rgb+light_scale.
+    sky0: vec4<f32>,
+    sky1: vec4<f32>,
+    sky2: vec4<f32>,
+    sky3: vec4<f32>,
+    sky4: vec4<f32>,
+    sky5: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> U: Uniforms;
@@ -120,6 +128,56 @@ fn sky_color(dy: f32, sun_dot: f32, mode: i32) -> vec3<f32> {
     if (sun_dot > 0.96) {
         let g = (sun_dot - 0.96) / 0.04;
         c = mix(c, sun_col, g * g);
+    }
+    return c;
+}
+
+// Procedural sky preset (dimensions + custom skies). `hdr` scales sun/moon/star brightness (1.0 sRGB path, >1 cinematic).
+fn sky_preset_color(ro: vec3<f32>, rd: vec3<f32>, sun: vec3<f32>, hdr: f32) -> vec3<f32> {
+    let dy = rd.y;
+    let t = pow(clamp(abs(dy), 0.0, 1.0), 0.55);
+    var c = mix(U.sky1.xyz, select(U.sky2.xyz, U.sky0.xyz, dy >= 0.0), t);
+    let stars = U.sky1.w;
+    if (stars > 0.0 && dy > -0.02) {
+        let sp = rd * 360.0;
+        let sc = floor(sp);
+        let sf = fract(sp) - vec3<f32>(0.5);
+        let sh = fract(sin(dot(sc, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453);
+        if (sh > 1.0 - 0.0035 * stars) {
+            let pt = smoothstep(0.16, 0.0, dot(sf, sf));
+            let tint = mix(vec3<f32>(0.82, 0.90, 1.0), vec3<f32>(1.0, 0.93, 0.80), fract(sh * 137.0));
+            c = c + tint * (pt * hdr * smoothstep(-0.02, 0.14, dy));
+        }
+    }
+    let cover = U.sky2.w;
+    if (cover > 0.0 && dy > 0.06) {
+        let cy = max(196.0, ro.y + 40.0);
+        let ct = (cy - ro.y) / dy;
+        if (ct > 0.0 && ct < 1800.0) {
+            let cp = (ro.xz + rd.xz * ct) * 0.026 + vec2<f32>(U.studio0.z * 0.08, 0.0);
+            let cell = floor(cp);
+            let h_cl = hash21_w(cell * 0.137 + vec2<f32>(11.3, 7.1));
+            let h_nb = hash21_w((cell + vec2<f32>(1.0, 0.0)) * 0.137 + vec2<f32>(11.3, 7.1));
+            let thr = 1.0 - 0.5 * cover;
+            if (h_cl > thr || (h_cl > thr - 0.14 && h_nb > thr - 0.07)) {
+                let cloud_col = mix(U.sky1.xyz, vec3<f32>(0.96, 0.98, 1.0), 0.55);
+                let fade = smoothstep(0.06, 0.22, dy) * (1.0 - smoothstep(700.0, 1750.0, ct));
+                c = mix(c, cloud_col, 0.80 * fade);
+            }
+        }
+    }
+    let size = U.sky4.w;
+    if (size > 0.0) {
+        let k = 1.0 - cos(size);
+        let sd = dot(rd, sun);
+        let disc = smoothstep(1.0 - k * 1.15, 1.0 - k * 0.9, sd);
+        let halo = pow(max(sd, 0.0), 48.0) * 0.35;
+        c = mix(c, U.sky4.xyz * hdr, disc) + U.sky4.xyz * (halo * hdr * 0.5);
+    }
+    if (U.sky0.w > 1.5) {
+        let km = 1.0 - cos(max(size, 0.04));
+        let md = dot(rd, -sun);
+        c = mix(c, vec3<f32>(0.86, 0.88, 0.95) * hdr, smoothstep(1.0 - km * 1.15, 1.0 - km * 0.9, md));
     }
     return c;
 }
@@ -1212,6 +1270,10 @@ fn sky_fbm4(p_in: vec2<f32>) -> f32 {
 }
 
 fn cinematic_sky_lin(rd: vec3<f32>, sun: vec3<f32>, rig: SkyLightRig, mode: i32) -> vec3<f32> {
+    if (U.sky0.w > 0.5) {
+        // x1.7: ACES + gamma crush dim preset skies, this keeps cinematic skies close to the standard look.
+        return srgb_to_lin(sky_preset_color(U.cam.xyz, rd, sun, 3.0)) * 1.7;
+    }
     let dy = max(rd.y, 0.0);
     let grad = pow(dy, 0.52);
     var col = mix(rig.horizon, rig.zenith, grad);
@@ -1604,7 +1666,7 @@ fn compute_volumetric_scatter(
     py: u32,
     salt: u32,
 ) -> vec4<f32> {
-    let fog_den = U.studio0.w;
+    let fog_den = U.studio0.w * select(1.0, U.sky3.w, U.sky0.w > 0.5);
     var scatter = vec3<f32>(0.0);
     var trans = 1.0;
 
@@ -1686,6 +1748,9 @@ fn trace_cinematic_sample(
     salt: u32,
 ) -> vec3<f32> {
     let bg_sky = cinematic_sky_lin(rd, sun, rig, mode);
+    let sky_on = U.sky0.w > 0.5;
+    let fog_start = select(U.up.w, U.up.w / max(U.sky3.w, 0.25), sky_on);
+    let fog_col = select(bg_sky, srgb_to_lin(U.sky3.xyz), sky_on);
 
     var t_en = 0.0;
     var t_ex = U.right.w;
@@ -1920,9 +1985,9 @@ fn trace_cinematic_sample(
                             w_lit_lin = w_base_lin * (rig.sun_col * (ndl_w * sv_w * rig.sun_strength) + rig.horizon * (0.45 * rig.sky_ambient));
                         }
                         var w_col = w_lit_lin;
-                        if (total_dw > U.up.w) {
-                            let ft_w = clamp((total_dw - U.up.w) / max(U.right.w - U.up.w, 1.0), 0.0, 0.88);
-                            w_col = mix(w_col, bg_sky, ft_w * ft_w);
+                        if (total_dw > fog_start) {
+                            let ft_w = clamp((total_dw - fog_start) / max(U.right.w - fog_start, 1.0), 0.0, 0.88);
+                            w_col = mix(w_col, fog_col, ft_w * ft_w);
                         }
                         let rem_w = 1.0 - acc_a;
                         acc_rgb = acc_rgb + w_col * w_alpha * rem_w;
@@ -2028,9 +2093,9 @@ fn trace_cinematic_sample(
                         }
 
                         var col = lit_lin;
-                        if (total_d > U.up.w) {
-                            let ft = clamp((total_d - U.up.w) / max(U.right.w - U.up.w, 1.0), 0.0, 0.88);
-                            col = mix(col, bg_sky, ft * ft);
+                        if (total_d > fog_start) {
+                            let ft = clamp((total_d - fog_start) / max(U.right.w - fog_start, 1.0), 0.0, 0.88);
+                            col = mix(col, fog_col, ft * ft);
                         }
                         let rem = 1.0 - acc_a;
                         acc_rgb = acc_rgb + col * alpha * rem;
@@ -2197,7 +2262,7 @@ fn trace_standard_sample(
             let hor = vec3<f32>(0.753, 0.847, 1.000);
             bg_sky = mix(hor, zen, pow(vy, 0.52));
         }
-        if (rd.y > 0.06) {
+        if (rd.y > 0.06 && U.sky0.w < 0.5) {
             let ct = (196.0 - ray_o.y) / rd.y;
             if (ct > 0.0 && ct < 1800.0) {
                 let cp = (ray_o.xz + rd.xz * ct) * 0.026 + vec2<f32>(U.studio0.z * 0.08, 0.0);
@@ -2212,6 +2277,15 @@ fn trace_standard_sample(
             }
         }
     }
+
+    // Sky preset (None = all-zero uniforms): replaces the sky, tints ambient light and re-targets the distance fog.
+    let sky_on = U.sky0.w > 0.5;
+    if (sky_on) {
+        bg_sky = sky_preset_color(ray_o, rd, sun, 1.0);
+    }
+    let fog_start = select(U.up.w, U.up.w / max(U.sky3.w, 0.25), sky_on);
+    let fog_col = select(bg_sky, U.sky3.xyz, sky_on);
+    let light_tint = select(vec3<f32>(1.0), U.sky5.xyz, sky_on);
 
     var t_en = 0.0;
     var t_ex = U.right.w;
@@ -2430,12 +2504,12 @@ fn trace_standard_sample(
                         } else {
                             let sv_w = select(0.72, trace_shadow(hp_w + w_nrm * 0.06, sun, 110.0), dot(w_nrm, sun) > 0.05);
                             let sh_w = w_fsh * (0.45 + 0.55 * sv_w) * U.sun.w;
-                            w_col = w_tex.rgb * sh_w;
+                            w_col = w_tex.rgb * sh_w * light_tint;
                         }
                         let total_dw = start_t + wh_hit.t;
-                        if (!is_transparent_bg && total_dw > U.up.w) {
-                            let ft_w = clamp((total_dw - U.up.w) / max(U.right.w - U.up.w, 1.0), 0.0, 0.88);
-                            w_col = mix(w_col, bg_sky, ft_w * ft_w);
+                        if (!is_transparent_bg && total_dw > fog_start) {
+                            let ft_w = clamp((total_dw - fog_start) / max(U.right.w - fog_start, 1.0), 0.0, 0.88);
+                            w_col = mix(w_col, fog_col, ft_w * ft_w);
                         }
                         let w_alpha = 0.58;
                         let rem_w = 1.0 - acc_a;
@@ -2472,7 +2546,9 @@ fn trace_standard_sample(
                                 }
                                 let v_ao = 0.56 + 0.44 * ao;
                                 var sky_tint = vec3<f32>(1.00, 1.00, 1.00);
-                                if (U.grid_min.w == 1) {
+                                if (sky_on) {
+                                    sky_tint = U.sky5.xyz * U.sky5.w;
+                                } else if (U.grid_min.w == 1) {
                                     sky_tint = vec3<f32>(0.96, 0.82, 0.72);
                                 } else if (U.grid_min.w == 2) {
                                     sky_tint = vec3<f32>(0.58, 0.62, 0.76);
@@ -2489,14 +2565,14 @@ fn trace_standard_sample(
                                 }
                                 let sh_f = fshade * (0.36 + 0.64 * sun_vis) * U.sun.w * ao;
                                 let pt_rgb = gather_point_lights(hp, nrm, U.grid_min.w);
-                                lit_rgb = base_rgb * (vec3<f32>(sh_f) + pt_rgb);
+                                lit_rgb = base_rgb * (vec3<f32>(sh_f) * light_tint + pt_rgb);
                             }
                         }
                         var col = lit_rgb;
                         let total_d = start_t + hit_t;
-                        if (!is_transparent_bg && total_d > U.up.w) {
-                            let ft = clamp((total_d - U.up.w) / max(U.right.w - U.up.w, 1.0), 0.0, 0.88);
-                            col = mix(col, bg_sky, ft * ft);
+                        if (!is_transparent_bg && total_d > fog_start) {
+                            let ft = clamp((total_d - fog_start) / max(U.right.w - fog_start, 1.0), 0.0, 0.88);
+                            col = mix(col, fog_col, ft * ft);
                         }
                         let rem = 1.0 - acc_a;
                         acc_rgb = acc_rgb + col * alpha * rem;
@@ -2548,6 +2624,17 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (is_cinematic) {
         let mode = U.grid_min.w;
         var rig = eval_sky_rig(mode, sun.y);
+        if (U.sky0.w > 0.5) {
+            // Sky preset drives the lighting rig too: ambient tint lights the hemisphere, fog colour tints the mist.
+            rig.zenith = srgb_to_lin(U.sky0.xyz);
+            rig.horizon = srgb_to_lin(U.sky5.xyz);
+            rig.mist_col = srgb_to_lin(U.sky3.xyz);
+            rig.sun_col = srgb_to_lin(U.sky4.xyz) * 1.1;
+            rig.beam_col = rig.sun_col;
+            rig.sun_strength = select(0.0, 2.0, U.sky4.w > 0.0) * U.sky5.w;
+            rig.sky_ambient = 1.8 * U.sky5.w;
+            rig.light_boost = 1.8;
+        }
         let w_mode = u32(U.studio3.x + 0.5);
         let w_int = U.studio3.y;
         if (w_mode == 1u && w_int > 0.01) {

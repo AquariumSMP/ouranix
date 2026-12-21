@@ -203,7 +203,7 @@ Ouranix focuses on deterministic offline compilation, independent verification, 
 <summary>Compatibility, Brand History & Known Limitations</summary>
 
 - **Brand History (`Ouranos` → `Artismix` → `Ouranix`)**: Names evolved with the architecture while sole-author ownership and backward compatibility never changed — full timeline, AGPL transition (`v1.3.0`), and why `<= v1.2.4` tags were purged are consolidated in [`docs/BRAND.md`](docs/BRAND.md). Legacy `.ouranos` saves, `ouranos_*` MCP tool aliases, `ouranos_config.json`, `X-Ouranos-Token`, and `ovox_studio.py` remain backward-compatible.
-- **Minecraft Versions & Mods**: Discrete support for Java `1.20.1`, `1.21.1`, `1.21.11` (default), and `26.3`; hot-load NeoForge / Fabric / Forge mod `.jar`s and custom resource packs `.zip`.
+- **Minecraft Versions & Mods**: Discrete support for Java `1.12.2` (legacy `.schematic` export only), `1.17.1`, `1.18.1`, `1.19.4` (`.litematic` / `.schem` / datapack; no `.mca` save), `1.20.1`, `1.21.1`, `1.21.11` (default), and `26.3`; blocks newer than the target are mapped to the nearest older block (textures still come from the existing atlas through the mapped names); hot-load NeoForge / Fabric / Forge mod `.jar`s and custom resource packs `.zip`.
 - **Zero Mojang Textures & Optional `ffmpeg`**: Neither the repository nor release archives bundle copyrighted vanilla textures; exporting 60fps MP4 flythrough/growth videos requires local `ffmpeg` (check via `ouranix doctor`).
 
 </details>

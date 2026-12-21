@@ -2,7 +2,7 @@
 // Legacy MC 1.7–1.12.2 Numeric ID + Meta -> MC 1.21.11 Blockstate Flattening
 // (For MCEdit / WorldEdit .schematic files)
 // ============================================================================
-pub(super) const DYE_COLORS: [&str; 16] = [
+pub(crate) const DYE_COLORS: [&str; 16] = [
     "white",
     "orange",
     "magenta",
@@ -21,7 +21,7 @@ pub(super) const DYE_COLORS: [&str; 16] = [
     "black",
 ];
 
-pub(super) fn legacy_stair(base: &str, meta: u8) -> String {
+pub(crate) fn legacy_stair(base: &str, meta: u8) -> String {
     let facing = match meta & 3 {
         0 => "east",
         1 => "west",
@@ -32,7 +32,7 @@ pub(super) fn legacy_stair(base: &str, meta: u8) -> String {
     format!("minecraft:{}[facing={},half={}]", base, facing, half)
 }
 
-pub(super) fn legacy_door(base: &str, meta: u8) -> String {
+pub(crate) fn legacy_door(base: &str, meta: u8) -> String {
     if (meta & 8) != 0 {
         let hinge = if (meta & 1) != 0 { "right" } else { "left" };
         format!("minecraft:{}[half=upper,hinge={}]", base, hinge)
@@ -51,7 +51,7 @@ pub(super) fn legacy_door(base: &str, meta: u8) -> String {
     }
 }
 
-pub(super) fn legacy_fence_gate(base: &str, meta: u8) -> String {
+pub(crate) fn legacy_fence_gate(base: &str, meta: u8) -> String {
     let facing = match meta & 3 {
         0 => "south",
         1 => "west",
@@ -62,7 +62,29 @@ pub(super) fn legacy_fence_gate(base: &str, meta: u8) -> String {
     format!("minecraft:{}[facing={},open={}]", base, facing, open)
 }
 
-pub(super) fn legacy_block_to_modern(id: u16, meta: u8) -> String {
+/// Horizontal facing of chests / furnaces / ladders-like metas (2 north, 3 south, 4 west, 5 east).
+fn legacy_facing_h(m: u8) -> &'static str {
+    match m {
+        3 => "south",
+        4 => "west",
+        5 => "east",
+        _ => "north",
+    }
+}
+
+/// 6-way facing of dispensers / droppers / pistons / observers (0 down, 1 up, 2 north, 3 south, 4 west, 5 east).
+fn legacy_facing6(m: u8) -> &'static str {
+    match m & 7 {
+        0 => "down",
+        1 => "up",
+        3 => "south",
+        4 => "west",
+        5 => "east",
+        _ => "north",
+    }
+}
+
+pub(crate) fn legacy_block_to_modern(id: u16, meta: u8) -> String {
     let m = meta & 0x0F;
     let color = DYE_COLORS[m as usize];
     match id {
@@ -152,10 +174,25 @@ pub(super) fn legacy_block_to_modern(id: u16, meta: u8) -> String {
             _ => "minecraft:sandstone",
         }
         .to_string(),
+        23 => format!("minecraft:dispenser[facing={}]", legacy_facing6(m)),
         25 => "minecraft:note_block".to_string(),
-        26 => "minecraft:red_bed".to_string(),
+        27 => "minecraft:powered_rail".to_string(),
+        28 => "minecraft:detector_rail".to_string(),
+        29 => format!("minecraft:sticky_piston[facing={}]", legacy_facing6(m)),
+        33 => format!("minecraft:piston[facing={}]", legacy_facing6(m)),
+        26 => {
+            let facing = match m & 3 {
+                0 => "south",
+                1 => "west",
+                2 => "north",
+                _ => "east",
+            };
+            let part = if (m & 8) != 0 { "head" } else { "foot" };
+            format!("minecraft:red_bed[facing={},part={}]", facing, part)
+        }
         30 => "minecraft:cobweb".to_string(),
         31 => match m {
+            0 => "minecraft:dead_bush",
             2 => "minecraft:fern",
             _ => "minecraft:short_grass",
         }
@@ -204,17 +241,24 @@ pub(super) fn legacy_block_to_modern(id: u16, meta: u8) -> String {
         47 => "minecraft:bookshelf".to_string(),
         48 => "minecraft:mossy_cobblestone".to_string(),
         49 => "minecraft:obsidian".to_string(),
-        50 => "minecraft:torch".to_string(),
+        50 => match m {
+            1 => "minecraft:wall_torch[facing=east]".to_string(),
+            2 => "minecraft:wall_torch[facing=west]".to_string(),
+            3 => "minecraft:wall_torch[facing=south]".to_string(),
+            4 => "minecraft:wall_torch[facing=north]".to_string(),
+            _ => "minecraft:torch".to_string(),
+        },
         51 => "minecraft:fire".to_string(),
         52 => "minecraft:spawner".to_string(),
         53 => legacy_stair("oak_stairs", m),
-        54 => "minecraft:chest".to_string(),
+        54 => format!("minecraft:chest[facing={}]", legacy_facing_h(m)),
         56 => "minecraft:diamond_ore".to_string(),
         57 => "minecraft:diamond_block".to_string(),
         58 => "minecraft:crafting_table".to_string(),
+        55 => "minecraft:redstone_wire".to_string(),
         59 => "minecraft:wheat".to_string(),
         60 => "minecraft:farmland".to_string(),
-        61 | 62 => "minecraft:furnace".to_string(),
+        61 | 62 => format!("minecraft:furnace[facing={}]", legacy_facing_h(m)),
         63 => format!("minecraft:oak_sign[rotation={}]", m),
         64 => legacy_door("oak_door", m),
         65 => {
@@ -319,9 +363,11 @@ pub(super) fn legacy_block_to_modern(id: u16, meta: u8) -> String {
         113 => "minecraft:nether_brick_fence".to_string(),
         114 => legacy_stair("nether_brick_stairs", m),
         116 => "minecraft:enchanting_table".to_string(),
+        117 => "minecraft:brewing_stand".to_string(),
         118 => "minecraft:cauldron".to_string(),
         120 => "minecraft:end_portal_frame".to_string(),
         121 => "minecraft:end_stone".to_string(),
+        122 => "minecraft:dragon_egg".to_string(),
         123 | 124 => "minecraft:redstone_lamp".to_string(),
         125 | 126 => {
             let base = match m & 7 {
@@ -343,11 +389,12 @@ pub(super) fn legacy_block_to_modern(id: u16, meta: u8) -> String {
         }
         128 => legacy_stair("sandstone_stairs", m),
         129 => "minecraft:emerald_ore".to_string(),
-        130 => "minecraft:ender_chest".to_string(),
+        130 => format!("minecraft:ender_chest[facing={}]", legacy_facing_h(m)),
         133 => "minecraft:emerald_block".to_string(),
         134 => legacy_stair("spruce_stairs", m),
         135 => legacy_stair("birch_stairs", m),
         136 => legacy_stair("jungle_stairs", m),
+        137 => "minecraft:command_block".to_string(),
         138 => "minecraft:beacon".to_string(),
         139 => if m == 1 {
             "minecraft:mossy_cobblestone_wall"
@@ -357,8 +404,13 @@ pub(super) fn legacy_block_to_modern(id: u16, meta: u8) -> String {
         .to_string(),
         140 => "minecraft:flower_pot".to_string(),
         143 => "minecraft:oak_button".to_string(),
+        141 => "minecraft:carrots".to_string(),
+        142 => "minecraft:potatoes".to_string(),
         145 => "minecraft:anvil".to_string(),
-        146 => "minecraft:trapped_chest".to_string(),
+        147 => "minecraft:light_weighted_pressure_plate".to_string(),
+        148 => "minecraft:heavy_weighted_pressure_plate".to_string(),
+        151 => "minecraft:daylight_detector".to_string(),
+        146 => format!("minecraft:trapped_chest[facing={}]", legacy_facing_h(m)),
         152 => "minecraft:redstone_block".to_string(),
         153 => "minecraft:nether_quartz_ore".to_string(),
         154 => "minecraft:hopper".to_string(),
@@ -371,6 +423,8 @@ pub(super) fn legacy_block_to_modern(id: u16, meta: u8) -> String {
         }
         .to_string(),
         156 => legacy_stair("quartz_stairs", m),
+        157 => "minecraft:activator_rail".to_string(),
+        158 => format!("minecraft:dropper[facing={}]", legacy_facing6(m)),
         159 => format!("minecraft:{}_terracotta", color),
         160 => format!("minecraft:{}_stained_glass_pane", color),
         161 => match m & 3 {
@@ -455,6 +509,8 @@ pub(super) fn legacy_block_to_modern(id: u16, meta: u8) -> String {
         196 => legacy_door("acacia_door", m),
         197 => legacy_door("dark_oak_door", m),
         198 => "minecraft:end_rod".to_string(),
+        199 => "minecraft:chorus_plant".to_string(),
+        200 => "minecraft:chorus_flower".to_string(),
         201 => "minecraft:purpur_block".to_string(),
         202 => "minecraft:purpur_pillar".to_string(),
         203 => legacy_stair("purpur_stairs", m),
@@ -469,13 +525,17 @@ pub(super) fn legacy_block_to_modern(id: u16, meta: u8) -> String {
             format!("minecraft:purpur_slab[type={}]", ty)
         }
         206 => "minecraft:end_stone_bricks".to_string(),
+        207 => "minecraft:beetroots".to_string(),
         208 => "minecraft:dirt_path".to_string(),
+        210 => "minecraft:repeating_command_block".to_string(),
+        211 => "minecraft:chain_command_block".to_string(),
         212 => "minecraft:frosted_ice".to_string(),
         213 => "minecraft:magma_block".to_string(),
         214 => "minecraft:nether_wart_block".to_string(),
         215 => "minecraft:red_nether_bricks".to_string(),
         216 => "minecraft:bone_block".to_string(),
         217 => "minecraft:air".to_string(), // structure_void
+        218 => format!("minecraft:observer[facing={}]", legacy_facing6(m)),
         219..=234 => format!("minecraft:{}_shulker_box", DYE_COLORS[(id - 219) as usize]),
         235..=250 => format!(
             "minecraft:{}_glazed_terracotta",

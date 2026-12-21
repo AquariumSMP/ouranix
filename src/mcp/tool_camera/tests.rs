@@ -727,3 +727,42 @@ async fn test_mcp_p0_p1_inspect_presets_and_physical_weathering_e2e() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn test_capture_camera_dimension_and_sky_preset_validation() {
+    let (st, tmp) = make_test_app_state("mcp_cam_dimension");
+    {
+        let wf = st.workflows.get_or_create(Some("ut_cam_dim"), None);
+        let mut w = wf.world.write();
+        let stone = w.palette.get_or_insert("stone_bricks");
+        for x in -2..=2 {
+            for z in -2..=2 {
+                w.set_id(x, 64, z, stone);
+            }
+        }
+    }
+    let base = json!({"width": 160, "height": 120, "images": "none", "compact": true});
+    let with = |k: &str, v: &str| {
+        let mut a = base.clone();
+        a[k] = json!(v);
+        a
+    };
+
+    let ok = handle_capture_camera(st.clone(), &with("dimension", "end"), Some("ut_cam_dim"))
+        .await
+        .expect("dimension=end must be accepted");
+    assert!(ok["content"][0]["text"].as_str().unwrap_or("").contains("\"sky\""));
+
+    for bad in [
+        with("dimension", "aether"),
+        with("sky_preset", "../etc/passwd"),
+        with("sky_preset", "missing-preset"),
+    ] {
+        let err = handle_capture_camera(st.clone(), &bad, Some("ut_cam_dim"))
+            .await
+            .expect_err("invalid dimension / sky_preset must be an error");
+        assert!(err.contains("dimension") || err.contains("sky preset"), "{err}");
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

@@ -103,6 +103,27 @@ pub struct StudioRenderRequest {
     pub timelapse_strategy: String,
     #[serde(default)]
     pub name: Option<String>,
+    /// "overworld" (default) | "nether" | "end": atmosphere, fog and light of the render (GPU renderer only).
+    #[serde(default)]
+    pub dimension: Option<String>,
+    /// Name of a built-in or saved sky preset (overrides `dimension`).
+    #[serde(default)]
+    pub sky_preset: Option<String>,
+    /// Filled by the entry points from `dimension` / `sky_preset` via `sky_presets::resolve`; never read from JSON.
+    #[serde(skip)]
+    pub sky: Option<crate::sky_presets::SkyPreset>,
+}
+
+impl StudioRenderRequest {
+    /// Validate `dimension` / `sky_preset` and store the resolved preset; call before rendering.
+    pub fn resolve_sky(&mut self, exports_dir: &Path) -> Result<(), String> {
+        self.sky = crate::sky_presets::resolve(
+            &crate::sky_presets::dir_for(exports_dir),
+            self.dimension.as_deref(),
+            self.sky_preset.as_deref(),
+        )?;
+        Ok(())
+    }
 }
 
 fn default_mode() -> String {
@@ -181,6 +202,9 @@ impl Default for StudioRenderRequest {
             keyframes: Vec::new(),
             timelapse_strategy: default_strategy(),
             name: None,
+            dimension: None,
+            sky_preset: None,
+            sky: None,
         }
     }
 }
@@ -432,6 +456,7 @@ fn build_render_settings(
         RenderSettings::standard()
     };
     cfg.ssaa = req.ssaa.unwrap_or(default_ssaa).clamp(1, 2);
+    cfg.sky = req.sky.clone();
     cfg.time_sec = time_sec;
     cfg.fog_density = if is_vanilla {
         0.0

@@ -5,7 +5,7 @@
 
 //! Core domain primitives shared across Ouranix crates:
 //! - `lock_order`: strict ascending `Library(10) -> Mods(20) -> World(30)` rank guard & disk-IO assertion
-//! - `mc_version`: Minecraft Java Edition 1.20.1 / 1.21.1 / 1.21.11 / 26.3 protocol & block compatibility
+//! - `mc_version`: Minecraft Java Edition 1.12.2 / 1.17.1 / 1.18.1 / 1.19.4 / 1.20.1 / 1.21.1 / 1.21.11 / 26.3 protocol & block compatibility
 //! - `audit_log`: structured, bounded, secret-redacting JSONL audit logger & 50-entry diagnostic ring
 
 pub mod audit_log;

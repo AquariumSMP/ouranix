@@ -727,6 +727,22 @@ const TIME_KEYS = [
 function lerp(a: number, b: number, t: number) { return a + (b - a) * t; }
 function lerp3(a: number[], b: number[], t: number) { return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]; }
 
+// Sky / dimension preset (mirrors src/sky_presets.rs). null = overworld: the time-of-day table drives the viewport.
+interface SkyPreset {
+  version: number; zenith: number[]; horizon: number[]; ground: number[];
+  sun: { enabled: boolean; color: number[]; size: number }; moon: { enabled: boolean };
+  stars: number; clouds: number; fog: { color: number[]; density: number };
+  ambient: number[]; light_scale: number; image: string | null;
+}
+interface SkyPresetItem { name: string; builtin: boolean; preset: SkyPreset | null }
+let skyPresets: SkyPresetItem[] = [];
+let skyName = 'overworld';
+let activeSky: SkyPreset | null = null;
+let skyDirty = false;
+let skyBgTex: THREE.CanvasTexture | null = null;
+// FogExp2 density per unit of preset fog density, eyeballed against the GPU raytracer's distance fog.
+const SKY_FOG_BASE = 0.0002;
+
 function applyTimeOfDay(hour: string | number) {
   const h = Math.max(0, Math.min(24, Number(hour)));
   let k0 = TIME_KEYS[0], k1 = TIME_KEYS[TIME_KEYS.length - 1];
@@ -736,13 +752,14 @@ function applyTimeOfDay(hour: string | number) {
     }
   }
   const t = (h - k0.h) / Math.max(0.001, k1.h - k0.h);
+  const sky = activeSky;
   const bg = vanillaMode && h >= 7.5 && h <= 17.5 ? [0.470, 0.655, 1.000] : lerp3(k0.bg, k1.bg, t);
-  const fg = vanillaMode && h >= 7.5 && h <= 17.5 ? [0.753, 0.847, 1.000] : lerp3(k0.fog, k1.fog, t);
-  const tn = lerp3(k0.tint, k1.tint, t);
-  const sc = lerp(k0.scale, k1.scale, t);
-  const fd = vanillaMode ? lerp(k0.fd, k1.fd, t) * 0.55 : lerp(k0.fd, k1.fd, t);
+  const fg = sky ? sky.fog.color : vanillaMode && h >= 7.5 && h <= 17.5 ? [0.753, 0.847, 1.000] : lerp3(k0.fog, k1.fog, t);
+  const tn = sky ? sky.ambient : lerp3(k0.tint, k1.tint, t);
+  const sc = sky ? sky.light_scale : lerp(k0.scale, k1.scale, t);
+  const fd = sky ? SKY_FOG_BASE * sky.fog.density : vanillaMode ? lerp(k0.fd, k1.fd, t) * 0.55 : lerp(k0.fd, k1.fd, t);
 
-  scene.background = new THREE.Color(bg[0], bg[1], bg[2]);
+  scene.background = sky && skyBgTex ? skyBgTex : new THREE.Color(bg[0], bg[1], bg[2]);
   scene.fog = new THREE.FogExp2(new THREE.Color(fg[0], fg[1], fg[2]).getHex(), fd);
 
   sharedUniforms.uFogColor.value.setRGB(fg[0], fg[1], fg[2]);
@@ -765,6 +782,158 @@ const timeSlider = requiredElement('timeSlider', 'input');
 timeSlider.addEventListener('input', () => applyTimeOfDay(timeSlider.value));
 timeSlider.addEventListener('change', () => saveUserConfigPatch({ time_of_day: String(timeSlider.value) }));
 applyTimeOfDay(timeSlider.value);
+
+// ---- Sky / dimension editor: viewport mirror of the GPU renderer's sky preset ----
+const SKY_BUILTIN_LABELS: Record<string, string> = {
+  overworld: '主世界 (Overworld)', nether: '下界 (Nether)', end: '末地 (End)',
+};
+const SKY_COLOR_FIELDS: [string, 'zenith' | 'horizon' | 'ground'][] = [
+  ['skyZenith', 'zenith'], ['skyHorizon', 'horizon'], ['skyGround', 'ground'],
+];
+const skyHex = (c: number[]) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
+const skyRgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+
+function skyInput(id: string) { return requiredElement(id, 'input'); }
+
+function rebuildSkyBackground() {
+  skyBgTex?.dispose();
+  skyBgTex = null;
+  if (!activeSky) return;
+  const cv = document.createElement('canvas');
+  cv.width = 2;
+  cv.height = 256;
+  const g = cv.getContext('2d');
+  if (!g) return;
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, skyHex(activeSky.zenith));
+  grad.addColorStop(0.5, skyHex(activeSky.horizon));
+  grad.addColorStop(1, skyHex(activeSky.ground));
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 2, 256);
+  skyBgTex = new THREE.CanvasTexture(cv);
+  skyBgTex.colorSpace = THREE.SRGBColorSpace;
+}
+
+function fillSkyForm(p: SkyPreset | null) {
+  const q = p ?? ({ zenith: [0.28, 0.56, 0.92], horizon: [0.76, 0.87, 0.97], ground: [0.30, 0.34, 0.40],
+    sun: { enabled: true, color: [1, 0.97, 0.86], size: 0.04 }, moon: { enabled: false }, stars: 0, clouds: 0,
+    fog: { color: [0.76, 0.87, 0.97], density: 1 }, ambient: [1, 1, 1], light_scale: 1 } as SkyPreset);
+  for (const [id, key] of SKY_COLOR_FIELDS) skyInput(id).value = skyHex(q[key]);
+  skyInput('skyFog').value = skyHex(q.fog.color);
+  skyInput('skySunCol').value = skyHex(q.sun.color);
+  skyInput('skyAmbient').value = skyHex(q.ambient);
+  skyInput('skyFogDen').value = String(q.fog.density);
+  skyInput('skyStars').value = String(q.stars);
+  skyInput('skyClouds').value = String(q.clouds);
+  skyInput('skyLight').value = String(q.light_scale);
+  skyInput('skySunOn').checked = q.sun.enabled;
+  skyInput('skyMoonOn').checked = q.moon.enabled;
+}
+
+function readSkyForm(): SkyPreset {
+  const base = activeSky ?? skyPresets.find((i) => i.name === 'nether')?.preset;
+  return {
+    version: 1,
+    zenith: skyRgb(skyInput('skyZenith').value),
+    horizon: skyRgb(skyInput('skyHorizon').value),
+    ground: skyRgb(skyInput('skyGround').value),
+    sun: { enabled: skyInput('skySunOn').checked, color: skyRgb(skyInput('skySunCol').value), size: base?.sun.size ?? 0.04 },
+    moon: { enabled: skyInput('skyMoonOn').checked },
+    stars: Number(skyInput('skyStars').value),
+    clouds: Number(skyInput('skyClouds').value),
+    fog: { color: skyRgb(skyInput('skyFog').value), density: Number(skyInput('skyFogDen').value) },
+    ambient: skyRgb(skyInput('skyAmbient').value),
+    light_scale: Number(skyInput('skyLight').value),
+    image: null,
+  };
+}
+
+function syncSkySelects() {
+  for (const id of ['skyPresetSel', 'studioDimSel']) {
+    const sel = optionalElement(id, 'select');
+    if (!sel) continue;
+    sel.replaceChildren(...skyPresets.map((it) => {
+      const o = document.createElement('option');
+      o.value = it.name;
+      o.textContent = SKY_BUILTIN_LABELS[it.name] ?? it.name;
+      return o;
+    }));
+    sel.value = skyName;
+  }
+}
+
+function selectSkyPreset(name: string) {
+  const item = skyPresets.find((i) => i.name === name) ?? skyPresets[0];
+  if (!item) return;
+  skyName = item.name;
+  activeSky = item.preset ? structuredClone(item.preset) : null;
+  skyDirty = false;
+  fillSkyForm(activeSky);
+  skyInput('skyName').value = item.builtin ? '' : item.name;
+  rebuildSkyBackground();
+  syncSkySelects();
+  applyTimeOfDay(timeSlider.value);
+}
+
+async function loadSkyPresets() {
+  try {
+    const res = await fetch('/api/sky_presets');
+    const data = (await res.json()) as { presets?: SkyPresetItem[] };
+    if (!res.ok || !data.presets) return;
+    skyPresets = data.presets;
+    if (!skyPresets.some((i) => i.name === skyName)) skyName = 'overworld';
+    selectSkyPreset(skyName);
+  } catch (_) {}
+}
+
+function onSkyFormInput() {
+  activeSky = readSkyForm();
+  skyDirty = true;
+  rebuildSkyBackground();
+  applyTimeOfDay(timeSlider.value);
+}
+
+function toggleSkyPanel() {
+  const panel = requiredElement('skyPanel', 'section');
+  panel.hidden = !panel.hidden;
+  const btn = requiredElement('btnSky', 'button');
+  btn.classList.toggle('active', !panel.hidden);
+  btn.setAttribute('aria-pressed', String(!panel.hidden));
+}
+
+async function saveSkyPreset() {
+  const name = skyInput('skyName').value.trim();
+  if (!/^[a-z0-9_-]{1,40}$/.test(name) || ['overworld', 'nether', 'end'].includes(name)) {
+    showToast('预设名称只能用小写字母、数字、_ 和 -（最长 40 个字符），且不能与内置预设同名', 3600);
+    return;
+  }
+  const res = await fetch(`/api/sky_presets/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(readSkyForm()),
+  });
+  const data = (await res.json()) as { error?: string };
+  if (!res.ok) { showToast(data.error || '保存天空预设失败', 3600); return; }
+  skyName = name;
+  await loadSkyPresets();
+  showToast('天空预设已保存', 2000);
+}
+
+async function deleteSkyPreset() {
+  const item = skyPresets.find((i) => i.name === skyName);
+  if (!item || item.builtin) { showToast('内置预设不能删除', 2400); return; }
+  const res = await fetch(`/api/sky_presets/${encodeURIComponent(item.name)}`, { method: 'DELETE' });
+  if (!res.ok) { showToast('删除天空预设失败', 3000); return; }
+  skyName = 'overworld';
+  await loadSkyPresets();
+}
+
+for (const id of ['skyZenith', 'skyHorizon', 'skyGround', 'skyFog', 'skySunCol', 'skyAmbient', 'skyFogDen', 'skyStars', 'skyClouds', 'skyLight', 'skySunOn', 'skyMoonOn']) {
+  skyInput(id).addEventListener('input', onSkyFormInput);
+}
+requiredElement('skyPresetSel', 'select').addEventListener('change', (e) => selectSkyPreset((e.target as HTMLSelectElement).value));
+requiredElement('studioDimSel', 'select').addEventListener('change', (e) => selectSkyPreset((e.target as HTMLSelectElement).value));
+void loadSkyPresets();
 
 const gridHelper = new THREE.GridHelper(256, 16, 0x3b4859, 0x252e3a);
 gridHelper.position.y = 64;
@@ -1678,7 +1847,7 @@ function autoFrame(bounds: Studio.Bounds) {
   sendCamPos(true);
 }
 
-function syncMcVersionUi(ver: string) {
+function syncMcVersionUi(ver: string, litematicVersion?: number) {
   const v = ver || '1.21.11';
   const sel = optionalElement('mcVerSel', 'select');
   if (sel && sel.value !== v) sel.value = v;
@@ -1686,8 +1855,9 @@ function syncMcVersionUi(ver: string) {
   if (expTitle) expTitle.innerText = `导出 MC ${v} 存档 (.zip)`;
   const litTitle = optionalElement('expLitTitle', 'strong');
   if (litTitle) {
-    const lv = v === '1.20.1' ? 'v6' : 'v7';
-    litTitle.innerText = `导出 Litematica ${lv} 投影 (.litematic)`;
+    // The server owns the version -> Litematica schema mapping (`McVersion::default_litematic_version`).
+    const lv = litematicVersion ? ` v${litematicVersion}` : '';
+    litTitle.innerText = `导出 Litematica${lv} 投影 (.litematic)`;
   }
 }
 
@@ -1703,7 +1873,7 @@ async function onMcVersionChanged(ver: string) {
       showToast('切换版本失败: ' + (data.error || '未知错误'), 3000);
       return;
     }
-    syncMcVersionUi(data.mc_version);
+    syncMcVersionUi(data.mc_version, data.litematic_version);
     const subCnt = data.converted_blocks || 0;
     const subKinds = Object.keys(data.substitutions || {}).length;
     if (subCnt > 0) {
@@ -1722,7 +1892,7 @@ function updateWorldHud(info: Studio.WorldInfo) {
   if (!info) return;
   lastUndoDepth = info.undo_depth || 0;
   requiredElement('activeTitle', 'span').innerText = info.name || viewingWorldId || 'Ouranix_Realm';
-  if (info.mc_version) syncMcVersionUi(info.mc_version);
+  if (info.mc_version) syncMcVersionUi(info.mc_version, info.litematic_version);
   if (info.region_locks) renderRegions3D(info.region_locks);
   if (info.chunk_count === 0) {
     requiredElement('emptyHint', 'div').classList.remove('hidden');
@@ -1954,6 +2124,10 @@ async function startStudioRender() {
     showToast('关键帧运镜至少需要录制 2 个机位！请先点击「+ 记录当前视角」', 3200);
     return;
   }
+  if (skyDirty) {
+    showToast('天空有未保存的修改：请先在「天空」面板保存为预设，渲染只使用已保存的预设', 4200);
+    return;
+  }
   const btn = requiredElement('btnStartStudio', 'button');
   const progBox = requiredElement('studioProgressBox', 'div');
   const prevBox = requiredElement('studioPreviewBox', 'div');
@@ -1971,6 +2145,7 @@ async function startStudioRender() {
     duration_sec: Number(requiredElement('studioDurSel', 'select').value || 8),
     ssaa: requiredElement('studioChkSsaa', 'input').checked ? 2 : 1,
     time_of_day: requiredElement('studioTodSel', 'select').value || 'sunset',
+    ...(skyName in SKY_BUILTIN_LABELS ? (skyName !== 'overworld' && { dimension: skyName }) : { sky_preset: skyName }),
     fog_density: Number(requiredElement('studioFogSlider', 'input').value || 1.0),
     gi_strength: Number(requiredElement('studioGiSlider', 'input').value || 1.0),
     elevation_deg: Number(requiredElement('studioElevSlider', 'input').value || 26),
@@ -2427,7 +2602,7 @@ async function refreshModsPanel() {
     const curVer = optionalElement('mcVerSel', 'select')?.value || '1.21.11';
     const statsEl = requiredElement('modStats', 'div');
     if (loadedModsList.length === 0) {
-      statsEl.innerText = '尚未导入模组 · 拖入 .jar 或填写 mods/ 路径（支持 1.20.1 / 1.21.1 / 1.21.11 NeoForge/Fabric/Forge）';
+      statsEl.innerText = '尚未导入模组 · 拖入 .jar 或填写 mods/ 路径（支持 1.17.1 ~ 26.3 NeoForge/Fabric/Forge；1.12.2 不支持模组）';
     } else {
       statsEl.innerText = `已加载 ${data.total_mods} 个模组 · ${data.total_mod_blocks.toLocaleString()} 种模组方块 · 图集 ${data.atlas_px}px (${data.atlas_grid_cols}×${data.atlas_grid_cols})`;
     }
@@ -6757,6 +6932,9 @@ function textAndFlag(run: (text: string, flag?: boolean) => unknown): OuranixAct
 
 window.OuranixUI?.registerActions({
   toggleMoreRailTools,
+  toggleSkyPanel,
+  saveSkyPreset,
+  deleteSkyPreset,
   toggleToolRail,
   activateResourcePack: argument(isText, activateResourcePack),
   addStudioKeyframe,

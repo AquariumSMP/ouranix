@@ -828,6 +828,9 @@ pub(super) async fn api_studio_render(
                     .into_response();
             }
         };
+    if let Err(e) = req.resolve_sky(&st.exports_dir) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response();
+    }
     if let Some(raw_bgm) = req
         .bgm_path
         .as_deref()
@@ -927,6 +930,46 @@ pub(super) async fn api_studio_render(
     });
 
     Json(json!({ "ok": true, "job_id": job_id, "job": init_status })).into_response()
+}
+
+fn sky_err(msg: String) -> Response {
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response()
+}
+
+/// `GET /api/sky_presets`: built-in (`overworld` has `preset: null`) and saved sky presets.
+pub(super) async fn api_sky_presets_list(State(st): State<Arc<AppState>>) -> Response {
+    let items: Vec<Value> = crate::sky_presets::list(&crate::sky_presets::dir_for(&st.exports_dir))
+        .into_iter()
+        .map(|(name, builtin, preset)| json!({ "name": name, "builtin": builtin, "preset": preset }))
+        .collect();
+    Json(json!({ "ok": true, "presets": items })).into_response()
+}
+
+/// `PUT /api/sky_presets/{name}`: save a user preset (values are clamped to the shader ranges).
+pub(super) async fn api_sky_preset_put(
+    State(st): State<Arc<AppState>>,
+    AxumPath(name): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let preset: crate::sky_presets::SkyPreset = match serde_json::from_value(body) {
+        Ok(p) => p,
+        Err(e) => return sky_err(format!("invalid sky preset: {e}")),
+    };
+    match crate::sky_presets::save(&crate::sky_presets::dir_for(&st.exports_dir), &name, &preset) {
+        Ok(()) => Json(json!({ "ok": true, "name": name, "preset": preset.sanitized() })).into_response(),
+        Err(e) => sky_err(e),
+    }
+}
+
+/// `DELETE /api/sky_presets/{name}`.
+pub(super) async fn api_sky_preset_delete(
+    State(st): State<Arc<AppState>>,
+    AxumPath(name): AxumPath<String>,
+) -> Response {
+    match crate::sky_presets::delete(&crate::sky_presets::dir_for(&st.exports_dir), &name) {
+        Ok(()) => Json(json!({ "ok": true, "name": name })).into_response(),
+        Err(e) => sky_err(e),
+    }
 }
 
 pub(super) async fn api_studio_job(

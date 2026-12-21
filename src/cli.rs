@@ -5,7 +5,7 @@ use std::path::PathBuf;
 #[command(
     name = "ouranix",
     version,
-    about = concat!("Ouranix v", env!("CARGO_PKG_VERSION"), " (AGPL-3.0) — Native Rust + wgpu Minecraft Java (1.20.1/1.21.1/1.21.11/26.3 + Litematica v7) 3D Studio, MCP Server (progressive default; full legacy/debug only), Pure-TCP Transport, and Offline Renderer")
+    about = concat!("Ouranix v", env!("CARGO_PKG_VERSION"), " (AGPL-3.0) — Native Rust + wgpu Minecraft Java (1.12.2/1.17.1/1.18.1/1.19.4/1.20.1/1.21.1/1.21.11/26.3 + Litematica v5/v6/v7) 3D Studio, MCP Server (progressive default; full legacy/debug only), Pure-TCP Transport, and Offline Renderer")
 )]
 pub struct Cli {
     /// Runtime data root (or OURANIX_DATA_DIR); release builds default to the executable directory

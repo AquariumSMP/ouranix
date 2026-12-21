@@ -56,6 +56,7 @@ pub mod runtime;
 pub mod sculpt_tools;
 pub mod server;
 pub mod showcase_card;
+pub mod sky_presets;
 pub mod studio_render;
 pub mod subvoxel;
 pub mod tcp_weak;

@@ -625,6 +625,9 @@ fn test_version_downgrade_matrix_1201_1211_12111_263_across_formats() {
     }
 
     for ver in [
+        McVersion::V1_17_1,
+        McVersion::V1_18_1,
+        McVersion::V1_19_4,
         McVersion::V1_20_1,
         McVersion::V1_21_1,
         McVersion::V1_21_11,
@@ -869,4 +872,351 @@ fn test_negative_coordinate_block_entities_preserved_across_mca_and_litematic() 
         "NegCoord"
     );
     let _ = fs::remove_dir_all(&tmp);
+}
+
+fn gunzip(path: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    GzDecoder::new(fs::File::open(path).unwrap())
+        .read_to_end(&mut out)
+        .unwrap();
+    out
+}
+
+/// Value of the first `TAG_Int` named `name` in raw (uncompressed) NBT bytes.
+fn nbt_first_int(raw: &[u8], name: &str) -> Option<i32> {
+    let mut needle = vec![3u8];
+    needle.extend_from_slice(&(name.len() as u16).to_be_bytes());
+    needle.extend_from_slice(name.as_bytes());
+    let pos = raw
+        .windows(needle.len())
+        .position(|w| w == needle.as_slice())?
+        + needle.len();
+    Some(i32::from_be_bytes(raw.get(pos..pos + 4)?.try_into().ok()?))
+}
+
+fn contains_bytes(raw: &[u8], needle: &str) -> bool {
+    raw.windows(needle.len()).any(|w| w == needle.as_bytes())
+}
+
+#[test]
+fn test_mid_versions_write_right_data_version_schema_and_downgraded_blocks() {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let tmp = std::env::temp_dir().join(format!("ouranix_exp_mid_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    let mut w = World::new(&assets);
+    for (x, spec) in [
+        (0, "minecraft:cherry_planks"),
+        (1, "minecraft:mangrove_planks"),
+        (2, "minecraft:deepslate"),
+        (3, "minecraft:oak_sign[rotation=4]"),
+    ] {
+        let id = w.palette.get_or_insert(spec);
+        w.set_id(x, 64, 0, id);
+    }
+    w.block_entities.insert(
+        (3, 64, 0),
+        crate::world::BlockEntityData {
+            kind: "sign".into(),
+            front_lines: vec!["Hi".into(), "".into(), "".into(), "".into()],
+            ..Default::default()
+        },
+    );
+    w.display_entities.push(DisplayEntity {
+        id: "de-mid".into(),
+        kind: "block_display".into(),
+        pos: [1.0, 65.0, 1.0],
+        scale: [1.0, 1.0, 1.0],
+        yaw: 0.0,
+        pitch: 0.0,
+        roll: 0.0,
+        translation: [0.0, 0.0, 0.0],
+        block_spec: "minecraft:gold_block".into(),
+        item_id: String::new(),
+        text: String::new(),
+        text_color: "white".into(),
+        bold: false,
+        background: 0,
+        billboard: "fixed".into(),
+        bright: false,
+        view_range: 1.0,
+        glow_color: None,
+        tag: String::new(),
+    });
+
+    for (ver, lit_ver, keeps_display) in [
+        (McVersion::V1_17_1, 5, false),
+        (McVersion::V1_18_1, 6, false),
+        (McVersion::V1_19_4, 6, true),
+    ] {
+        let tag = ver.as_str().replace('.', "_");
+        let lit = export_litematic(&w, None, &tmp, Some(&format!("lit_{tag}")), Some(ver)).unwrap();
+        assert_eq!(lit.litematic_version, Some(lit_ver), "{ver:?}");
+        assert_eq!(lit.data_version, Some(ver.data_version()));
+        assert_eq!(lit.display_entities, usize::from(keeps_display), "{ver:?}");
+        assert_eq!(
+            lit.warnings
+                .iter()
+                .any(|m| m.contains("display entities dropped")),
+            !keeps_display
+        );
+        let raw = gunzip(&lit.path);
+        assert_eq!(
+            nbt_first_int(&raw, "MinecraftDataVersion"),
+            Some(ver.data_version())
+        );
+        assert_eq!(nbt_first_int(&raw, "Version"), Some(lit_ver));
+        // 1.20 / 1.19 woods and deepslate-era blocks never leak into older palettes
+        assert!(!contains_bytes(&raw, "cherry_planks"), "{ver:?}");
+        assert!(contains_bytes(&raw, "minecraft:birch_planks"), "{ver:?}");
+        // pre-1.20 signs: Text1..Text4 instead of front_text/back_text
+        assert!(
+            contains_bytes(&raw, "Text1") && !contains_bytes(&raw, "front_text"),
+            "{ver:?}"
+        );
+        if ver != McVersion::V1_17_1 {
+            assert!(contains_bytes(&raw, "minecraft:deepslate"), "{ver:?}");
+        }
+        if ver == McVersion::V1_18_1 {
+            assert!(!contains_bytes(&raw, "mangrove_planks"));
+            assert!(contains_bytes(&raw, "crimson_planks"));
+        }
+
+        let sc = export_schem_v3(&w, None, &tmp, Some(&format!("sc_{tag}")), Some(ver)).unwrap();
+        assert_eq!(sc.data_version, Some(ver.data_version()));
+        assert_eq!(
+            nbt_first_int(&gunzip(&sc.path), "DataVersion"),
+            Some(ver.data_version())
+        );
+        assert_eq!(sc.display_entities, usize::from(keeps_display));
+
+        // .mca stays refused for these versions
+        let err = export_world_mc12111(&w, &tmp, &assets, Some("nomca"), Some(ver)).unwrap_err();
+        assert!(err.to_string().contains(".litematic"), "{err}");
+    }
+    // out-of-range heights are reported, never cropped
+    let mut tall = World::new(&assets);
+    let g = tall.palette.get_or_insert("minecraft:gold_block");
+    tall.set_id(0, -5, 0, g);
+    tall.set_id(0, 300, 0, g);
+    let r = export_litematic(&tall, None, &tmp, Some("tall17"), Some(McVersion::V1_17_1)).unwrap();
+    assert_eq!(r.non_air_blocks, 2);
+    assert!(
+        r.warnings.iter().any(|m| m.contains("only holds y 0..255")),
+        "{:?}",
+        r.warnings
+    );
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_1122_refuses_everything_but_legacy_schematic() {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let tmp = std::env::temp_dir().join(format!("ouranix_exp_1122ref_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let mut w = World::new(&assets);
+    let g = w.palette.get_or_insert("minecraft:gold_block");
+    w.set_id(0, 64, 0, g);
+    w.set_mc_version(McVersion::V1_12_2, true);
+
+    let v = Some(McVersion::V1_12_2);
+    for err in [
+        export_litematic(&w, None, &tmp, Some("x"), v).unwrap_err(),
+        export_schem_v3(&w, None, &tmp, Some("x"), v).unwrap_err(),
+        export_world_mc12111(&w, &tmp, &assets, Some("x"), v)
+            .unwrap_err()
+            .to_string(),
+        crate::export_datapack::export_build_datapack(
+            &w,
+            &tmp,
+            "x",
+            &crate::export_datapack::DatapackExportOpts {
+                mc_version: McVersion::V1_12_2,
+                blocks_per_tick: 32,
+                order: "layer_rise",
+                sound_fx: false,
+                bounds: None,
+            },
+        )
+        .unwrap_err(),
+    ] {
+        assert!(err.contains(".schematic"), "{err}");
+    }
+    // the world's own version is honoured when no override is given
+    assert!(export_litematic(&w, None, &tmp, Some("x"), None).is_err());
+    let ok = export_legacy_schematic(&w, None, &tmp, Some("ok")).unwrap();
+    assert_eq!(ok.mc_version, "1.12.2");
+    assert_eq!(ok.unmapped_blocks, 0);
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_legacy_schematic_counts_unmapped_blocks_and_writes_air_not_stone() {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let tmp = std::env::temp_dir().join(format!("ouranix_exp_legunm_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let mut w = World::new(&assets);
+    for (x, spec) in [
+        (0, "minecraft:bell[facing=north]"),
+        (1, "minecraft:deepslate_tile_stairs[facing=south,half=top]"),
+        (2, "minecraft:cherry_planks"),
+        (3, "minecraft:grindstone"),
+        (4, "minecraft:white_candle"),
+        (5, "minecraft:red_bed[facing=north]"),
+    ] {
+        let id = w.palette.get_or_insert(spec);
+        w.set_id(x, 64, 0, id);
+    }
+    let res = export_legacy_schematic(&w, None, &tmp, Some("unm")).unwrap();
+    assert_eq!(res.unmapped_blocks, 1, "{:?}", res.warnings); // only the bell
+    assert!(
+        res.warnings
+            .iter()
+            .any(|m| m.contains("bell x1") && m.contains("air"))
+    );
+    assert_eq!(res.non_air_blocks, 5);
+
+    let mut dst = World::new(&assets);
+    let opts = crate::import_world::ImportOptions {
+        offset: [0, 64, 0],
+        clear_first: true,
+        ..Default::default()
+    };
+    crate::import_world::import_world_or_schem(&mut dst, Path::new(&res.path), &opts).unwrap();
+    assert_eq!(dst.get_id(0, 64, 0), 0, "bell must be air, not stone");
+    let base = |x| dst.palette.vis(dst.get_id(x, 64, 0)).full_spec.clone();
+    assert_eq!(
+        base(1),
+        "minecraft:stone_brick_stairs[facing=south,half=top]"
+    );
+    assert_eq!(base(2), "minecraft:birch_planks");
+    assert_eq!(base(3), "minecraft:anvil");
+    assert_eq!(base(4), "minecraft:torch");
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// `legacy_block_to_modern(modern_block_to_legacy(x)) == x` for every `(id, meta)` the importer reads.
+/// Pairs the importer treats as one modern block (water 8/9, lit/unlit furnaces, door powered bits, ...)
+/// compare by their modern string, which is the contract the pipeline relies on.
+#[test]
+fn legacy_roundtrip_every_id_meta() {
+    use crate::import_world::legacy::legacy_block_to_modern;
+    let mut checked = 0usize;
+    let mut lossy: Vec<String> = Vec::new();
+    for id in 1u16..=255 {
+        for meta in 0u8..16 {
+            let modern = legacy_block_to_modern(id, meta);
+            // Unknown ids fall back to plain stone in the importer: not a real mapping.
+            if id != 1 && modern == "minecraft:stone" {
+                continue;
+            }
+            if modern == "minecraft:air" {
+                continue; // barrier / structure_void are imported as air
+            }
+            let (lid, lmeta) = modern_block_to_legacy(&modern)
+                .unwrap_or_else(|| panic!("{id}:{meta} {modern} has no legacy mapping"));
+            let back = legacy_block_to_modern(lid as u16, lmeta);
+            if back != modern {
+                lossy.push(format!("{id}:{meta} {modern} -> {lid}:{lmeta} {back}"));
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked > 1500, "only {checked} pairs checked");
+    // Documented lossy entries (none expected): the importer is the source of truth for the inverse.
+    assert!(lossy.is_empty(), "lossy entries: {:#?}", lossy);
+    // Air is air, in every spelling.
+    for a in [
+        "minecraft:air",
+        "air",
+        "minecraft:cave_air",
+        "minecraft:void_air",
+    ] {
+        assert_eq!(modern_block_to_legacy(a), Some((0, 0)));
+    }
+    // Real-world specs carry extra modern properties and must still map exactly.
+    assert_eq!(
+        modern_block_to_legacy(
+            "minecraft:oak_stairs[facing=west,half=top,shape=inner_left,waterlogged=false]"
+        ),
+        Some((53, 5))
+    );
+    assert_eq!(
+        modern_block_to_legacy("minecraft:oak_log[axis=z]"),
+        Some((17, 8))
+    );
+    assert_eq!(
+        modern_block_to_legacy("minecraft:spruce_slab[type=top,waterlogged=false]"),
+        Some((126, 9))
+    );
+    assert_eq!(
+        modern_block_to_legacy("minecraft:oak_leaves[distance=3,persistent=false]"),
+        Some((18, 4))
+    );
+    assert_eq!(
+        modern_block_to_legacy("minecraft:light_blue_concrete"),
+        Some((251, 3))
+    );
+    assert_eq!(
+        modern_block_to_legacy(
+            "minecraft:acacia_door[facing=south,half=lower,hinge=left,open=true,powered=false]"
+        ),
+        Some((196, 5))
+    );
+    assert_eq!(
+        modern_block_to_legacy("minecraft:water[level=0]"),
+        Some((9, 0))
+    );
+    assert_eq!(modern_block_to_legacy("minecraft:cherry_planks"), None);
+    // never the silverfish block (id 97); the real stone brick block is id 98
+    assert_eq!(
+        modern_block_to_legacy("minecraft:stone_bricks"),
+        Some((98, 0))
+    );
+    assert_eq!(
+        modern_block_to_legacy("minecraft:sunflower[half=upper]"),
+        Some((175, 8))
+    );
+    assert_eq!(
+        modern_block_to_legacy("minecraft:red_bed[facing=north,occupied=false,part=head]"),
+        Some((26, 10))
+    );
+}
+
+#[test]
+fn legacy_native_names_match_importer_and_exporter() {
+    use crate::import_world::legacy::legacy_block_to_modern;
+    let native: std::collections::HashSet<String> =
+        McVersion::native_1122_names().into_iter().collect();
+    // everything the importer can produce is a 1.12.2 block name known to the substitution tables ...
+    for id in 1u16..=255 {
+        for meta in 0u8..16 {
+            let m = legacy_block_to_modern(id, meta);
+            if id != 1 && m == "minecraft:stone" {
+                continue;
+            }
+            let base = m
+                .trim_start_matches("minecraft:")
+                .split('[')
+                .next()
+                .unwrap()
+                .to_string();
+            assert!(
+                base == "air" || native.contains(&base),
+                "{id}:{meta} -> {base} missing from native 1.12.2 list"
+            );
+        }
+    }
+    // ... and every native name can be written back as a non-air legacy block (except air itself)
+    for n in &native {
+        if n == "air" {
+            continue;
+        }
+        let (id, _) = modern_block_to_legacy(&format!("minecraft:{n}"))
+            .unwrap_or_else(|| panic!("native 1.12.2 block {n} is not writable to .schematic"));
+        assert_ne!(id, 0, "{n}");
+    }
 }

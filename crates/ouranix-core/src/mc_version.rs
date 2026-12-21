@@ -1,11 +1,22 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// Supported Minecraft Java Edition target versions in Ouranix (4 discrete targets, not a continuous range;
+/// Supported Minecraft Java Edition target versions in Ouranix (8 discrete targets, not a continuous range;
 /// intermediate releases such as 1.21.2–1.21.10 are not separately modeled).
-/// Default is `1.21.11` unless the user explicitly chooses `1.20.1`, `1.21.1`, or `26.3`.
+/// Default is `1.21.11` unless the user explicitly chooses another target.
+/// NOTE: variant order is NOT chronological (legacy targets were appended); never derive `PartialOrd`,
+/// use [`McVersion::rank`] / explicit `matches!` arms instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum McVersion {
+    /// Pre-flattening target (numeric ids + meta). Only the legacy `.schematic` export is supported.
+    #[serde(rename = "1.12.2")]
+    V1_12_2,
+    #[serde(rename = "1.17.1")]
+    V1_17_1,
+    #[serde(rename = "1.18.1")]
+    V1_18_1,
+    #[serde(rename = "1.19.4")]
+    V1_19_4,
     #[serde(rename = "1.20.1")]
     V1_20_1,
     #[serde(rename = "1.21.1")]
@@ -34,8 +45,12 @@ impl McVersion {
             "26.3" | "26.2" | "26.1" | "26" | "26.x" | "latest" => Ok(McVersion::V26_3),
             "1.21.1" | "1.21" => Ok(McVersion::V1_21_1),
             "1.20.1" | "1.20" => Ok(McVersion::V1_20_1),
+            "1.19.4" | "1.19" => Ok(McVersion::V1_19_4),
+            "1.18.1" | "1.18" => Ok(McVersion::V1_18_1),
+            "1.17.1" | "1.17" => Ok(McVersion::V1_17_1),
+            "1.12.2" | "1.12" => Ok(McVersion::V1_12_2),
             other => Err(format!(
-                "不支持的 Minecraft 版本 '{}'（支持: 1.20.1 / 1.21.1 / 1.21.11 / 26.3，默认 1.21.11）",
+                "不支持的 Minecraft 版本 '{}'（支持: 1.12.2 / 1.17.1 / 1.18.1 / 1.19.4 / 1.20.1 / 1.21.1 / 1.21.11 / 26.3，默认 1.21.11）",
                 other
             )),
         }
@@ -43,6 +58,10 @@ impl McVersion {
 
     pub fn as_str(&self) -> &'static str {
         match self {
+            McVersion::V1_12_2 => "1.12.2",
+            McVersion::V1_17_1 => "1.17.1",
+            McVersion::V1_18_1 => "1.18.1",
+            McVersion::V1_19_4 => "1.19.4",
             McVersion::V1_20_1 => "1.20.1",
             McVersion::V1_21_1 => "1.21.1",
             McVersion::V1_21_11 => "1.21.11",
@@ -50,13 +69,86 @@ impl McVersion {
         }
     }
 
+    /// Chronological position (oldest = 0); the enum order itself is not chronological.
+    pub fn rank(&self) -> u8 {
+        match self {
+            McVersion::V1_12_2 => 0,
+            McVersion::V1_17_1 => 1,
+            McVersion::V1_18_1 => 2,
+            McVersion::V1_19_4 => 3,
+            McVersion::V1_20_1 => 4,
+            McVersion::V1_21_1 => 5,
+            McVersion::V1_21_11 => 6,
+            McVersion::V26_3 => 7,
+        }
+    }
+
+    /// `false` only for MC 1.12.2 (pre-1.13 numeric block ids + meta, no namespaced blockstates).
+    pub fn is_flattened(&self) -> bool {
+        !matches!(self, McVersion::V1_12_2)
+    }
+
+    /// Inclusive build height `(min_y, max_y)` of the default overworld: 1.12.2 / 1.17.1 = `(0, 255)`,
+    /// 1.18+ = `(-64, 319)`. Blocks outside the range are never deleted, only reported as warnings.
+    pub fn y_range(&self) -> (i32, i32) {
+        match self {
+            McVersion::V1_12_2 | McVersion::V1_17_1 => (0, 255),
+            _ => (-64, 319),
+        }
+    }
+
+    /// Display entities (`block_display` / `text_display` / `item_display`) exist since MC 1.19.4.
+    pub fn supports_display_entities(&self) -> bool {
+        self.rank() >= McVersion::V1_19_4.rank()
+    }
+
+    /// Sign block entities store `front_text` / `back_text` compounds since MC 1.20 (before: `Text1..Text4`).
+    pub fn uses_front_back_sign_text(&self) -> bool {
+        self.rank() >= McVersion::V1_20_1.rank()
+    }
+
+    /// Paintings store a `variant` string since MC 1.19 (before: `Motive`).
+    pub fn uses_painting_variant(&self) -> bool {
+        self.rank() >= McVersion::V1_19_4.rank()
+    }
+
+    /// Why `format` (`litematic` | `schem` | `world` | `datapack` | `schematic` | `mod import`) cannot be written for
+    /// `self`, or `None` when it is supported. `world` also covers in-place world patching.
+    /// `.mca` is only written for the chunk/level schema Ouranix was verified against (1.20.1+): 1.18.1 /
+    /// 1.19.4 differ in `level.dat` flat-generator settings, sign block entities and dimension_type
+    /// fields, and 1.17.1 / 1.12.2 use another chunk layout altogether.
+    pub fn export_refusal(&self, format: &str) -> Option<String> {
+        let fmt = format.trim_start_matches('.');
+        match (self, fmt) {
+            (McVersion::V1_12_2, "schematic") => None,
+            (McVersion::V1_12_2, other) => Some(format!(
+                "MC 1.12.2 only supports exporting the legacy `.schematic` format (WorldEdit/MCEdit); \
+                 '{}' is not available because 1.12.2 predates blockstate flattening (no .litematic, .schem v3, \
+                 .mca world save, datapack or mod import)",
+                other
+            )),
+            (McVersion::V1_17_1 | McVersion::V1_18_1 | McVersion::V1_19_4, "world") => {
+                Some(format!(
+                    "MC {} world-save (.mca) export is not supported (chunk/level schema not verified for this version);                  export `.litematic` or `.schem` instead",
+                    self.as_str()
+                ))
+            }
+            _ => None,
+        }
+    }
+
     /// Minecraft Java Anvil `DataVersion`:
+    /// - `1.12.2`: 1343 | `1.17.1`: 2730 | `1.18.1`: 2865 | `1.19.4`: 3337 (official releases)
     /// - `1.20.1`: 3465 (official release)
     /// - `1.21.1`: 3955 (official release)
     /// - `1.21.11`: 4671 (official release)
     /// - `26.3`: 5023 (26.x preview/drop target; verify against your target client `.jar` `version.json` if needed)
     pub fn data_version(&self) -> i32 {
         match self {
+            McVersion::V1_12_2 => 1343,
+            McVersion::V1_17_1 => 2730,
+            McVersion::V1_18_1 => 2865,
+            McVersion::V1_19_4 => 3337,
             McVersion::V1_20_1 => 3465,
             McVersion::V1_21_1 => 3955,
             McVersion::V1_21_11 => 4671,
@@ -65,9 +157,14 @@ impl McVersion {
     }
 
     /// Minecraft Datapack `pack_format`:
+    /// - `1.17.1`: 7 | `1.18.1`: 8 | `1.19.4`: 12 | `1.12.2`: 3 (no datapacks exist; value is informational)
     /// - `1.20.1`: 15 | `1.21.1`: 48 | `1.21.11`: 94 | `26.3`: 121 (26.x preview target)
     pub fn pack_format(&self) -> i32 {
         match self {
+            McVersion::V1_12_2 => 3,
+            McVersion::V1_17_1 => 7,
+            McVersion::V1_18_1 => 8,
+            McVersion::V1_19_4 => 12,
             McVersion::V1_20_1 => 15,
             McVersion::V1_21_1 => 48,
             McVersion::V1_21_11 => 94,
@@ -76,11 +173,14 @@ impl McVersion {
     }
 
     /// Official Litematica schematic format version for this Minecraft release:
-    /// - MC 1.20.1 (<=1.20.4): Litematica v6
+    /// - MC 1.12.2: v4 (never written: `.litematic` is refused for 1.12.2)
+    /// - MC 1.17.1: v5 | MC 1.18.1 / 1.19.4 / 1.20.1 (<=1.20.4): v6
     /// - MC 1.21.1 / 1.21.11 / 26.3 (>=1.20.5 data-component era): Litematica v7 (SubVersion 1)
     pub fn default_litematic_version(&self) -> i32 {
         match self {
-            McVersion::V1_20_1 => 6,
+            McVersion::V1_12_2 => 4,
+            McVersion::V1_17_1 => 5,
+            McVersion::V1_18_1 | McVersion::V1_19_4 | McVersion::V1_20_1 => 6,
             McVersion::V1_21_1 | McVersion::V1_21_11 | McVersion::V26_3 => 7,
         }
     }
@@ -88,18 +188,18 @@ impl McVersion {
     /// MC 1.20.1 & 1.21.1 use JSON-encoded text strings in Sign & TextDisplay NBT;
     /// MC 1.21.5+ (1.21.11 & 26.3) uses native NBT strings / NBT text compounds!
     pub fn uses_json_text_components(&self) -> bool {
-        matches!(self, McVersion::V1_20_1 | McVersion::V1_21_1)
+        self.rank() <= McVersion::V1_21_1.rank()
     }
 
     /// MC 1.20.1 uses Byte `Count` in item stacks; MC 1.20.5+ (1.21.1, 1.21.11, 26.3) uses Int `count`!
     pub fn uses_legacy_item_count(&self) -> bool {
-        matches!(self, McVersion::V1_20_1)
+        self.rank() <= McVersion::V1_20_1.rank()
     }
 
     /// MC 1.20.1 uses legacy `Patterns: [{Pattern: "cr", Color: 4}]` on banners;
     /// MC 1.20.5+ (1.21.1, 1.21.11, 26.3) uses `patterns: [{pattern: "minecraft:cross", color: "yellow"}]`!
     pub fn uses_legacy_banner_patterns(&self) -> bool {
-        matches!(self, McVersion::V1_20_1)
+        self.rank() <= McVersion::V1_20_1.rank()
     }
 
     /// MC 1.21.9+ (`1.21.11` & `26.3`) uses `spawn` compound & namespaced `game_rules`
@@ -260,44 +360,36 @@ impl McVersion {
     }
 
     /// Adapt a canonical vanilla block base name to `self`, returning `Some(substitute)`
-    /// whenever that block does NOT exist in `self` (across MC 1.20.1 / 1.21.1 / 1.21.11 / 26.3).
+    /// whenever that block does NOT exist in `self` (across every supported MC version, 1.12.2 -> 26.3).
     /// Returns `None` if the block already natively exists in `self`!
+    ///
+    /// Every table newer than the target is applied in order (newest first), so the result of one
+    /// downgrade (e.g. `copper_bulb` -> `ochre_froglight`) is re-run through the older tables and never
+    /// ends on a block absent from the target.
     pub fn substitute_vanilla_block(&self, base_canonical: &str) -> Option<&'static str> {
-        if matches!(self, McVersion::V26_3) {
-            return None;
-        }
-
-        // ---- Phase 0: Blocks added in MC 26.1–26.3 (absent in <=1.21.11) ----
-        let mut cur_opt: Option<&'static str> = None;
-        let cur_name = if let Some(sub0) = Self::sub_post_12111(base_canonical) {
-            cur_opt = Some(sub0);
-            sub0
-        } else {
-            base_canonical
-        };
-
-        if matches!(self, McVersion::V1_21_11) {
-            return cur_opt;
-        }
-
-        // ---- Phase 1: Blocks added/renamed AFTER 1.21.1 (absent in BOTH 1.21.1 and 1.20.1) ----
-        if let Some(sub1) = Self::sub_post_1211(cur_name) {
-            if matches!(self, McVersion::V1_20_1)
-                && let Some(sub2) = Self::sub_post_1201(sub1)
+        // (applies to targets strictly older than this rank, table)
+        type Table = fn(&str) -> Option<&'static str>;
+        const STEPS: [(u8, Table); 6] = [
+            (7, McVersion::sub_post_12111),
+            (6, McVersion::sub_post_1211),
+            (5, McVersion::sub_post_1201),
+            (4, McVersion::sub_post_1194),
+            (3, McVersion::sub_post_1181),
+            (1, McVersion::sub_post_1122),
+        ];
+        let rank = self.rank();
+        let mut cur = base_canonical;
+        let mut out: Option<&'static str> = None;
+        for (limit, table) in STEPS {
+            if rank < limit
+                && let Some(next) = table(cur)
             {
-                return Some(sub2);
+                cur = next;
+                out = Some(next);
             }
-            return Some(sub1);
         }
-
-        // ---- Phase 2: Blocks added/renamed AFTER 1.20.1 (absent ONLY in 1.20.1) ----
-        if matches!(self, McVersion::V1_20_1)
-            && let Some(sub2) = Self::sub_post_1201(cur_name)
-        {
-            return Some(sub2);
-        }
-
-        cur_opt
+        // A downgrade chain that lands back on the input is not a substitution.
+        out.filter(|o| *o != base_canonical)
     }
 
     /// Blocks introduced or renamed between 1.21.2 and 1.21.11 -> closest 1.21.1 native equivalent.
@@ -481,47 +573,828 @@ impl McVersion {
         }
     }
 
+    /// Blocks introduced in MC 1.20 (feature-flagged in 1.19.4) -> closest 1.19.4 native equivalent.
+    fn sub_post_1194(b: &str) -> Option<&'static str> {
+        match b {
+            "cherry_log" => Some("birch_log"),
+            "cherry_wood" => Some("birch_wood"),
+            "stripped_cherry_log" => Some("stripped_birch_log"),
+            "stripped_cherry_wood" => Some("stripped_birch_wood"),
+            "cherry_planks" => Some("birch_planks"),
+            "cherry_stairs" => Some("birch_stairs"),
+            "cherry_slab" => Some("birch_slab"),
+            "cherry_fence" => Some("birch_fence"),
+            "cherry_fence_gate" => Some("birch_fence_gate"),
+            "cherry_door" => Some("birch_door"),
+            "cherry_trapdoor" => Some("birch_trapdoor"),
+            "cherry_pressure_plate" => Some("birch_pressure_plate"),
+            "cherry_button" => Some("birch_button"),
+            "cherry_sign" | "cherry_hanging_sign" => Some("birch_sign"),
+            "cherry_wall_sign" | "cherry_wall_hanging_sign" => Some("birch_wall_sign"),
+            "cherry_leaves" => Some("flowering_azalea_leaves"),
+            "cherry_sapling" => Some("birch_sapling"),
+            "potted_cherry_sapling" => Some("potted_birch_sapling"),
+            "bamboo_planks" | "bamboo_mosaic" => Some("birch_planks"),
+            "bamboo_stairs" | "bamboo_mosaic_stairs" => Some("birch_stairs"),
+            "bamboo_slab" | "bamboo_mosaic_slab" => Some("birch_slab"),
+            "bamboo_fence" => Some("birch_fence"),
+            "bamboo_fence_gate" => Some("birch_fence_gate"),
+            "bamboo_door" => Some("birch_door"),
+            "bamboo_trapdoor" => Some("birch_trapdoor"),
+            "bamboo_pressure_plate" => Some("birch_pressure_plate"),
+            "bamboo_button" => Some("birch_button"),
+            "bamboo_sign" | "bamboo_hanging_sign" => Some("birch_sign"),
+            "bamboo_wall_sign" | "bamboo_wall_hanging_sign" => Some("birch_wall_sign"),
+            "bamboo_block" => Some("birch_log"),
+            "stripped_bamboo_block" => Some("stripped_birch_log"),
+            "oak_hanging_sign" => Some("oak_sign"),
+            "spruce_hanging_sign" => Some("spruce_sign"),
+            "birch_hanging_sign" => Some("birch_sign"),
+            "jungle_hanging_sign" => Some("jungle_sign"),
+            "acacia_hanging_sign" => Some("acacia_sign"),
+            "dark_oak_hanging_sign" => Some("dark_oak_sign"),
+            "mangrove_hanging_sign" => Some("mangrove_sign"),
+            "crimson_hanging_sign" => Some("crimson_sign"),
+            "warped_hanging_sign" => Some("warped_sign"),
+            "oak_wall_hanging_sign" => Some("oak_wall_sign"),
+            "spruce_wall_hanging_sign" => Some("spruce_wall_sign"),
+            "birch_wall_hanging_sign" => Some("birch_wall_sign"),
+            "jungle_wall_hanging_sign" => Some("jungle_wall_sign"),
+            "acacia_wall_hanging_sign" => Some("acacia_wall_sign"),
+            "dark_oak_wall_hanging_sign" => Some("dark_oak_wall_sign"),
+            "mangrove_wall_hanging_sign" => Some("mangrove_wall_sign"),
+            "crimson_wall_hanging_sign" => Some("crimson_wall_sign"),
+            "warped_wall_hanging_sign" => Some("warped_wall_sign"),
+            "chiseled_bookshelf" => Some("bookshelf"),
+            "decorated_pot" => Some("flower_pot"),
+            "suspicious_sand" => Some("sand"),
+            "suspicious_gravel" => Some("gravel"),
+            "torchflower" => Some("orange_tulip"),
+            "potted_torchflower" => Some("potted_orange_tulip"),
+            "torchflower_crop" | "pitcher_crop" => Some("wheat"),
+            "pitcher_plant" => Some("lilac"),
+            "potted_pitcher_plant" => Some("potted_allium"),
+            "pink_petals" => Some("pink_tulip"),
+            "calibrated_sculk_sensor" => Some("sculk_sensor"),
+            "sniffer_egg" => Some("turtle_egg"),
+            "piglin_head" => Some("zombie_head"),
+            "piglin_wall_head" => Some("zombie_wall_head"),
+            _ => None,
+        }
+    }
+
+    /// Blocks introduced in MC 1.19 (absent in 1.18.1 and 1.17.1) -> closest 1.18.1 native equivalent.
+    /// (MC 1.18 itself added no new blocks, so 1.17.1 needs only the biome renames in `adapt_biome`.)
+    fn sub_post_1181(b: &str) -> Option<&'static str> {
+        match b {
+            "mangrove_log" => Some("crimson_stem"),
+            "mangrove_wood" => Some("crimson_hyphae"),
+            "stripped_mangrove_log" => Some("stripped_crimson_stem"),
+            "stripped_mangrove_wood" => Some("stripped_crimson_hyphae"),
+            "mangrove_planks" => Some("crimson_planks"),
+            "mangrove_stairs" => Some("crimson_stairs"),
+            "mangrove_slab" => Some("crimson_slab"),
+            "mangrove_fence" => Some("crimson_fence"),
+            "mangrove_fence_gate" => Some("crimson_fence_gate"),
+            "mangrove_door" => Some("crimson_door"),
+            "mangrove_trapdoor" => Some("crimson_trapdoor"),
+            "mangrove_pressure_plate" => Some("crimson_pressure_plate"),
+            "mangrove_button" => Some("crimson_button"),
+            "mangrove_sign" => Some("crimson_sign"),
+            "mangrove_wall_sign" => Some("crimson_wall_sign"),
+            "mangrove_leaves" => Some("jungle_leaves"),
+            "mangrove_propagule" => Some("oak_sapling"),
+            "potted_mangrove_propagule" => Some("potted_oak_sapling"),
+            "mangrove_roots" => Some("dark_oak_planks"),
+            "muddy_mangrove_roots" => Some("coarse_dirt"),
+            "mud" => Some("dirt"),
+            "packed_mud" => Some("terracotta"),
+            "mud_bricks" => Some("bricks"),
+            "mud_brick_stairs" => Some("brick_stairs"),
+            "mud_brick_slab" => Some("brick_slab"),
+            "mud_brick_wall" => Some("brick_wall"),
+            "sculk" | "sculk_catalyst" | "sculk_shrieker" => Some("blackstone"),
+            "sculk_vein" => Some("glow_lichen"),
+            "ochre_froglight" => Some("glowstone"),
+            "verdant_froglight" | "pearlescent_froglight" => Some("sea_lantern"),
+            "frogspawn" => Some("lily_pad"),
+            "reinforced_deepslate" => Some("deepslate"),
+            _ => None,
+        }
+    }
+
+    /// The 16 dye colors in 1.12.2 meta order (`wool` meta 0..15).
+    const DYES_1122: [&'static str; 16] = [
+        "white",
+        "orange",
+        "magenta",
+        "light_blue",
+        "yellow",
+        "lime",
+        "pink",
+        "gray",
+        "light_gray",
+        "cyan",
+        "purple",
+        "blue",
+        "brown",
+        "green",
+        "red",
+        "black",
+    ];
+
+    /// Every block that exists in MC 1.12.2 *and* that Ouranix can write to a `.schematic`, expressed with
+    /// its modern flattened name (the rest of the pipeline stays flattened; numeric ids/meta are only
+    /// produced by the legacy `.schematic` writer). Colored families are added programmatically.
+    const NATIVE_1122: &'static [&'static str] = &[
+        "air",
+        "stone",
+        "granite",
+        "polished_granite",
+        "diorite",
+        "polished_diorite",
+        "andesite",
+        "polished_andesite",
+        "grass_block",
+        "dirt",
+        "coarse_dirt",
+        "podzol",
+        "cobblestone",
+        "oak_planks",
+        "spruce_planks",
+        "birch_planks",
+        "jungle_planks",
+        "acacia_planks",
+        "dark_oak_planks",
+        "oak_sapling",
+        "spruce_sapling",
+        "birch_sapling",
+        "jungle_sapling",
+        "acacia_sapling",
+        "dark_oak_sapling",
+        "bedrock",
+        "water",
+        "lava",
+        "sand",
+        "red_sand",
+        "gravel",
+        "gold_ore",
+        "iron_ore",
+        "coal_ore",
+        "oak_log",
+        "spruce_log",
+        "birch_log",
+        "jungle_log",
+        "acacia_log",
+        "dark_oak_log",
+        "oak_wood",
+        "spruce_wood",
+        "birch_wood",
+        "jungle_wood",
+        "acacia_wood",
+        "dark_oak_wood",
+        "oak_leaves",
+        "spruce_leaves",
+        "birch_leaves",
+        "jungle_leaves",
+        "acacia_leaves",
+        "dark_oak_leaves",
+        "sponge",
+        "wet_sponge",
+        "glass",
+        "lapis_ore",
+        "lapis_block",
+        "sandstone",
+        "chiseled_sandstone",
+        "cut_sandstone",
+        "note_block",
+        "red_bed",
+        "cobweb",
+        "short_grass",
+        "grass",
+        "fern",
+        "dead_bush",
+        "dandelion",
+        "poppy",
+        "blue_orchid",
+        "allium",
+        "azure_bluet",
+        "red_tulip",
+        "orange_tulip",
+        "white_tulip",
+        "pink_tulip",
+        "oxeye_daisy",
+        "brown_mushroom",
+        "red_mushroom",
+        "gold_block",
+        "iron_block",
+        "smooth_stone_slab",
+        "sandstone_slab",
+        "petrified_oak_slab",
+        "cobblestone_slab",
+        "brick_slab",
+        "stone_brick_slab",
+        "nether_brick_slab",
+        "quartz_slab",
+        "bricks",
+        "tnt",
+        "bookshelf",
+        "mossy_cobblestone",
+        "obsidian",
+        "torch",
+        "wall_torch",
+        "fire",
+        "spawner",
+        "oak_stairs",
+        "chest",
+        "diamond_ore",
+        "diamond_block",
+        "crafting_table",
+        "wheat",
+        "farmland",
+        "furnace",
+        "oak_sign",
+        "oak_door",
+        "ladder",
+        "rail",
+        "cobblestone_stairs",
+        "oak_wall_sign",
+        "lever",
+        "stone_pressure_plate",
+        "iron_door",
+        "oak_pressure_plate",
+        "redstone_ore",
+        "redstone_torch",
+        "stone_button",
+        "snow",
+        "ice",
+        "snow_block",
+        "cactus",
+        "clay",
+        "sugar_cane",
+        "jukebox",
+        "oak_fence",
+        "carved_pumpkin",
+        "netherrack",
+        "soul_sand",
+        "glowstone",
+        "nether_portal",
+        "jack_o_lantern",
+        "oak_trapdoor",
+        "iron_trapdoor",
+        "stone_bricks",
+        "mossy_stone_bricks",
+        "cracked_stone_bricks",
+        "chiseled_stone_bricks",
+        "brown_mushroom_block",
+        "red_mushroom_block",
+        "iron_bars",
+        "glass_pane",
+        "melon",
+        "vine",
+        "oak_fence_gate",
+        "brick_stairs",
+        "stone_brick_stairs",
+        "mycelium",
+        "lily_pad",
+        "nether_bricks",
+        "nether_brick_fence",
+        "nether_brick_stairs",
+        "enchanting_table",
+        "cauldron",
+        "end_portal_frame",
+        "end_stone",
+        "redstone_lamp",
+        "spruce_slab",
+        "birch_slab",
+        "jungle_slab",
+        "acacia_slab",
+        "dark_oak_slab",
+        "oak_slab",
+        "sandstone_stairs",
+        "emerald_ore",
+        "ender_chest",
+        "emerald_block",
+        "spruce_stairs",
+        "birch_stairs",
+        "jungle_stairs",
+        "beacon",
+        "cobblestone_wall",
+        "mossy_cobblestone_wall",
+        "flower_pot",
+        "oak_button",
+        "anvil",
+        "trapped_chest",
+        "redstone_block",
+        "nether_quartz_ore",
+        "hopper",
+        "chiseled_quartz_block",
+        "quartz_pillar",
+        "quartz_block",
+        "quartz_stairs",
+        "terracotta",
+        "acacia_stairs",
+        "dark_oak_stairs",
+        "slime_block",
+        "prismarine",
+        "prismarine_bricks",
+        "dark_prismarine",
+        "sea_lantern",
+        "hay_block",
+        "coal_block",
+        "packed_ice",
+        "sunflower",
+        "lilac",
+        "tall_grass",
+        "large_fern",
+        "rose_bush",
+        "peony",
+        "white_banner",
+        "white_wall_banner",
+        "chiseled_red_sandstone",
+        "cut_red_sandstone",
+        "red_sandstone",
+        "red_sandstone_stairs",
+        "red_sandstone_slab",
+        "spruce_fence_gate",
+        "birch_fence_gate",
+        "jungle_fence_gate",
+        "dark_oak_fence_gate",
+        "acacia_fence_gate",
+        "spruce_fence",
+        "birch_fence",
+        "jungle_fence",
+        "dark_oak_fence",
+        "acacia_fence",
+        "spruce_door",
+        "birch_door",
+        "jungle_door",
+        "acacia_door",
+        "dark_oak_door",
+        "end_rod",
+        "purpur_block",
+        "purpur_pillar",
+        "purpur_stairs",
+        "purpur_slab",
+        "end_stone_bricks",
+        "dirt_path",
+        "frosted_ice",
+        "magma_block",
+        "nether_wart_block",
+        "red_nether_bricks",
+        "bone_block",
+        "dispenser",
+        "dropper",
+        "piston",
+        "sticky_piston",
+        "observer",
+        "powered_rail",
+        "detector_rail",
+        "activator_rail",
+        "redstone_wire",
+        "light_weighted_pressure_plate",
+        "heavy_weighted_pressure_plate",
+        "daylight_detector",
+        "brewing_stand",
+        "dragon_egg",
+        "command_block",
+        "repeating_command_block",
+        "chain_command_block",
+        "carrots",
+        "potatoes",
+        "beetroots",
+        "chorus_plant",
+        "chorus_flower",
+    ];
+
+    /// Names of the colored 1.12.2 families (`<dye>_<suffix>`); all 16 dyes exist for each of them.
+    const COLORED_1122: &'static [&'static str] = &[
+        "wool",
+        "carpet",
+        "terracotta",
+        "stained_glass",
+        "stained_glass_pane",
+        "concrete",
+        "concrete_powder",
+        "glazed_terracotta",
+        "shulker_box",
+    ];
+
+    /// Look up `name` among the blocks that exist in 1.12.2; returns the interned `'static` name.
+    /// shortcut: the interned set leaks ~300 tiny strings once per process, fine for a fixed registry.
+    fn native_1122(name: &str) -> Option<&'static str> {
+        use std::collections::HashMap;
+        use std::sync::OnceLock;
+        static SET: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+        SET.get_or_init(|| {
+            let mut m: HashMap<&'static str, &'static str> = HashMap::new();
+            for n in Self::NATIVE_1122 {
+                m.insert(n, n);
+            }
+            for dye in Self::DYES_1122 {
+                for fam in Self::COLORED_1122 {
+                    let full: &'static str = Box::leak(format!("{}_{}", dye, fam).into_boxed_str());
+                    m.insert(full, full);
+                }
+            }
+            m
+        })
+        .get(name)
+        .copied()
+    }
+
+    /// `true` when `name` (modern flattened name) exists in MC 1.12.2.
+    pub fn is_1122_vanilla_block(name: &str) -> bool {
+        Self::native_1122(name).is_some()
+    }
+
+    /// All block names that exist in MC 1.12.2 (modern flattened naming), for validation / tests.
+    pub fn native_1122_names() -> Vec<String> {
+        let mut v: Vec<String> = Self::NATIVE_1122.iter().map(|s| s.to_string()).collect();
+        for dye in Self::DYES_1122 {
+            for fam in Self::COLORED_1122 {
+                v.push(format!("{}_{}", dye, fam));
+            }
+        }
+        v
+    }
+
+    /// Any modern block absent from MC 1.12.2 -> nearest block that existed there (never stone for
+    /// unknown things: no sensible equivalent => `air`, which callers report as a warning).
+    fn sub_post_1122(b: &str) -> Option<&'static str> {
+        if Self::native_1122(b).is_some() {
+            return None;
+        }
+        let cand = Self::to_1122(b);
+        Some(Self::native_1122(&cand).unwrap_or("air"))
+    }
+
+    /// Material class (a 1.12.2 stair/slab family) for stairs / slabs of a block family absent in 1.12.2.
+    fn class_1122(stem: &str) -> &'static str {
+        if stem.contains("sandstone") {
+            if stem.contains("red_") {
+                "red_sandstone"
+            } else {
+                "sandstone"
+            }
+        } else if stem.contains("quartz") {
+            "quartz"
+        } else if ["nether", "blackstone", "basalt", "crimson", "warped"]
+            .iter()
+            .any(|k| stem.contains(k))
+        {
+            "nether_brick"
+        } else if stem.contains("purpur") {
+            "purpur"
+        } else if stem.contains("copper") {
+            "red_sandstone"
+        } else if stem.contains("brick")
+            && ![
+                "stone_brick",
+                "deepslate",
+                "tuff",
+                "end_stone",
+                "prismarine",
+            ]
+            .iter()
+            .any(|k| stem.contains(k))
+        {
+            "brick"
+        } else if ["cobble", "tuff", "mud", "dripstone", "calcite"]
+            .iter()
+            .any(|k| stem.contains(k))
+        {
+            "cobblestone"
+        } else {
+            "stone_brick"
+        }
+    }
+
+    /// Candidate 1.12.2 name for a modern block `b` that is not native to 1.12.2 (may itself be non-native
+    /// or `air`; the caller interns it and falls back to `air`).
+    fn to_1122(b: &str) -> String {
+        let b = b.strip_prefix("waxed_").unwrap_or(b);
+        // --- dyed families that gained members after 1.12.2 ---
+        for dye in Self::DYES_1122 {
+            if let Some(rest) = b.strip_prefix(dye).and_then(|r| r.strip_prefix('_')) {
+                match rest {
+                    "bed" => return "red_bed".into(),
+                    "banner" => return "white_banner".into(),
+                    "wall_banner" => return "white_wall_banner".into(),
+                    "candle" => return "torch".into(),
+                    "candle_cake" => return "air".into(),
+                    "wool_stairs" | "concrete_stairs" => return "stone_brick_stairs".into(),
+                    "wool_slab" | "concrete_slab" => return "smooth_stone_slab".into(),
+                    _ => {}
+                }
+            }
+        }
+        match b {
+            "candle" | "lantern" | "soul_lantern" | "soul_torch" => return "torch".into(),
+            "soul_wall_torch" => return "wall_torch".into(),
+            "redstone_wall_torch" => return "redstone_torch".into(),
+            "shulker_box" => return "purple_shulker_box".into(),
+            _ => {}
+        }
+        // --- wood sets (stripped / non-native woods / non-native shapes of native woods) ---
+        let (stripped, core) = match b.strip_prefix("stripped_") {
+            Some(r) => (true, r),
+            None => (false, b),
+        };
+        for w in [
+            "oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry",
+            "bamboo", "crimson", "warped", "pale_oak", "poplar",
+        ] {
+            let Some(suffix) = core.strip_prefix(w).and_then(|r| r.strip_prefix('_')) else {
+                continue;
+            };
+            let nw = match w {
+                "oak" | "spruce" | "birch" | "jungle" | "acacia" | "dark_oak" => w,
+                "mangrove" | "crimson" | "warped" => "dark_oak",
+                _ => "birch",
+            };
+            let hit = match suffix {
+                "planks" | "mosaic" => format!("{}_planks", nw),
+                "log" | "stem" | "block" => format!("{}_log", nw),
+                "wood" | "hyphae" => format!("{}_wood", nw),
+                "stairs" | "mosaic_stairs" => format!("{}_stairs", nw),
+                "slab" | "mosaic_slab" => format!("{}_slab", nw),
+                "fence" | "fence_gate" | "door" | "leaves" => format!("{}_{}", nw, suffix),
+                "sapling" | "propagule" => format!("{}_sapling", nw),
+                "trapdoor" => "oak_trapdoor".into(),
+                "pressure_plate" => "oak_pressure_plate".into(),
+                "button" => "oak_button".into(),
+                "sign" | "hanging_sign" => "oak_sign".into(),
+                "wall_sign" | "wall_hanging_sign" => "oak_wall_sign".into(),
+                "fungus" if !stripped => if w == "crimson" {
+                    "red_mushroom"
+                } else {
+                    "brown_mushroom"
+                }
+                .into(),
+                "nylium" if !stripped => if w == "crimson" {
+                    "nether_wart_block"
+                } else {
+                    "dark_prismarine"
+                }
+                .into(),
+                "wart_block" if !stripped => if w == "crimson" {
+                    "nether_wart_block"
+                } else {
+                    "dark_prismarine"
+                }
+                .into(),
+                "roots" if !stripped => "dead_bush".into(),
+                "sprouts" if !stripped => "fern".into(),
+                "vines" if !stripped => "vine".into(),
+                _ => continue,
+            };
+            return hit;
+        }
+        // --- shapes of block families that do not exist in 1.12.2 ---
+        if let Some(stem) = b.strip_suffix("_stairs") {
+            return format!("{}_stairs", Self::class_1122(stem));
+        }
+        if let Some(stem) = b.strip_suffix("_slab") {
+            let class = Self::class_1122(stem);
+            return if class == "stone_brick" && !stem.contains("brick") && !stem.contains("tile") {
+                "smooth_stone_slab".into()
+            } else {
+                format!("{}_slab", class)
+            };
+        }
+        if let Some(stem) = b.strip_suffix("_wall") {
+            return if stem.contains("mossy") {
+                "mossy_cobblestone_wall"
+            } else {
+                "cobblestone_wall"
+            }
+            .into();
+        }
+        if b.ends_with("_pressure_plate") {
+            return "stone_pressure_plate".into();
+        }
+        if b.ends_with("_button") {
+            return "stone_button".into();
+        }
+        if b.starts_with("potted_") {
+            return "flower_pot".into();
+        }
+        // --- deepslate / stone-like / copper / misc material families ---
+        if let Some(inner) = b.strip_prefix("infested_") {
+            return if Self::native_1122(inner).is_some() {
+                inner.to_string()
+            } else {
+                Self::to_1122(inner)
+            };
+        }
+        if let Some(ore) = b.strip_prefix("deepslate_").filter(|r| r.ends_with("_ore")) {
+            return if Self::native_1122(ore).is_some() {
+                ore.to_string()
+            } else {
+                Self::to_1122(ore)
+            };
+        }
+        if b.contains("copper") {
+            if b.starts_with("raw_") || b.ends_with("_ore") {
+                return if b.ends_with("_ore") {
+                    "iron_ore"
+                } else {
+                    "orange_terracotta"
+                }
+                .into();
+            }
+            return if b.contains("oxidized") {
+                "cyan_terracotta"
+            } else if b.contains("weathered") {
+                "green_terracotta"
+            } else if b.contains("exposed") {
+                "terracotta"
+            } else {
+                "orange_terracotta"
+            }
+            .into();
+        }
+        if b.contains("amethyst") {
+            return if b.ends_with("_block") || b == "budding_amethyst" {
+                "purple_stained_glass"
+            } else {
+                "purple_stained_glass_pane"
+            }
+            .into();
+        }
+        if b.contains("blackstone") {
+            return if b.ends_with("_ore") {
+                "gold_ore"
+            } else {
+                "coal_block"
+            }
+            .into();
+        }
+        if let Some(coral) = b.strip_prefix("dead_")
+            && b.contains("coral")
+        {
+            return if coral.ends_with("_block") {
+                "gray_wool"
+            } else {
+                "air"
+            }
+            .into();
+        }
+        if b.contains("coral") {
+            let color = if b.starts_with("tube_") {
+                "blue_wool"
+            } else if b.starts_with("brain_") {
+                "pink_wool"
+            } else if b.starts_with("bubble_") {
+                "purple_wool"
+            } else if b.starts_with("fire_") {
+                "red_wool"
+            } else {
+                "yellow_wool"
+            };
+            return if b.ends_with("_block") {
+                color
+            } else {
+                "water"
+            }
+            .into();
+        }
+        let hit = match b {
+            "deepslate" | "smooth_stone" => "stone",
+            "chiseled_nether_bricks" | "cracked_nether_bricks" => "nether_bricks",
+            "chipped_anvil" | "damaged_anvil" => "anvil",
+            "cobbled_deepslate" => "cobblestone",
+            "polished_deepslate" => "polished_andesite",
+            "deepslate_bricks" | "deepslate_tiles" => "stone_bricks",
+            "cracked_deepslate_bricks" | "cracked_deepslate_tiles" => "cracked_stone_bricks",
+            "chiseled_deepslate" => "chiseled_stone_bricks",
+            "reinforced_deepslate" => "obsidian",
+            "tuff" | "basalt" | "polished_basalt" | "smooth_basalt" => "andesite",
+            "calcite" => "diorite",
+            "dripstone_block" | "rooted_dirt" => "coarse_dirt",
+            "smooth_sandstone" => "sandstone",
+            "smooth_red_sandstone" => "red_sandstone",
+            "smooth_quartz" | "quartz_bricks" => "quartz_block",
+            "tinted_glass" => "gray_stained_glass",
+            "moss_block" => "grass_block",
+            "moss_carpet" => "green_carpet",
+            "azalea" | "flowering_azalea" => "oak_sapling",
+            "azalea_leaves" | "flowering_azalea_leaves" => "oak_leaves",
+            "big_dripleaf" => "green_carpet",
+            "small_dripleaf" => "fern",
+            "cave_vines"
+            | "cave_vines_plant"
+            | "glow_lichen"
+            | "weeping_vines"
+            | "weeping_vines_plant"
+            | "twisting_vines"
+            | "twisting_vines_plant" => "vine",
+            "kelp" | "kelp_plant" | "seagrass" | "tall_seagrass" | "bubble_column" => "water",
+            "dried_kelp_block" => "green_terracotta",
+            "blue_ice" => "packed_ice",
+            "powder_snow" => "snow_block",
+            "powder_snow_cauldron" | "water_cauldron" | "lava_cauldron" | "composter" => "cauldron",
+            "honey_block" => "yellow_stained_glass",
+            "honeycomb_block" => "yellow_terracotta",
+            "beehive" | "bee_nest" | "target" => "hay_block",
+            "conduit" => "sea_lantern",
+            "nether_sprouts" => "fern",
+            "shroomlight" => "glowstone",
+            "barrel" => "chest",
+            "smoker" | "blast_furnace" | "campfire" | "soul_campfire" | "stonecutter" => "furnace",
+            "cartography_table" | "fletching_table" | "smithing_table" | "loom" | "lectern" => {
+                "crafting_table"
+            }
+            "grindstone" => "anvil",
+            "lodestone" => "iron_block",
+            "chain" | "iron_chain" => "iron_bars",
+            "lightning_rod" => "end_rod",
+            "scaffolding" => "oak_fence",
+            "bamboo" | "bamboo_sapling" => "sugar_cane",
+            "sweet_berry_bush" => "fern",
+            "cornflower" => "blue_orchid",
+            "lily_of_the_valley" => "white_tulip",
+            "wither_rose" => "poppy",
+            "pumpkin" => "carved_pumpkin",
+            "raw_iron_block" => "iron_block",
+            "raw_gold_block" => "gold_block",
+            "netherite_block" | "crying_obsidian" | "respawn_anchor" => "obsidian",
+            "ancient_debris" => "red_nether_bricks",
+            "nether_gold_ore" => "gold_ore",
+            "soul_soil" => "soul_sand",
+            "soul_fire" => "fire",
+            "sculk_sensor" => "coal_block",
+            "crimson_fungus" => "red_mushroom",
+            "warped_fungus" => "brown_mushroom",
+            _ => "air",
+        };
+        hit.to_string()
+    }
+
     /// Check whether a vanilla block base name is natively valid in `self`.
     pub fn is_valid_vanilla_block(&self, base: &str, v12111_valid: &HashSet<String>) -> bool {
         match self {
             McVersion::V26_3 => v12111_valid.contains(base) || Self::is_26_3_vanilla_block(base),
             McVersion::V1_21_11 => v12111_valid.contains(base),
-            McVersion::V1_21_1 => {
-                if base == "chain" {
+            // 1.12.2 has its own (much smaller) registry.
+            McVersion::V1_12_2 => Self::is_1122_vanilla_block(base),
+            _ => {
+                // Blocks renamed away from the 1.21.11 registry that still exist in older versions.
+                if base == "chain" || (base == "grass" && self.rank() <= McVersion::V1_20_1.rank())
+                {
                     return true;
                 }
-                v12111_valid.contains(base) && Self::sub_post_1211(base).is_none()
-            }
-            McVersion::V1_20_1 => {
-                if base == "chain" || base == "grass" {
-                    return true;
-                }
-                v12111_valid.contains(base)
-                    && Self::sub_post_1211(base).is_none()
-                    && Self::sub_post_1201(base).is_none()
+                v12111_valid.contains(base) && self.substitute_vanilla_block(base).is_none()
             }
         }
     }
 
-    /// Adapt biome ID to `self` (`pale_garden` requires >=1.21.4; `dappled_forest` / `sulfur_caves` require 26.x).
+    /// Adapt biome ID to `self` (`pale_garden` requires >=1.21.4; `dappled_forest` / `sulfur_caves` require 26.x;
+    /// `cherry_grove` >=1.20; `deep_dark` / `mangrove_swamp` >=1.19; 1.18 renamed many overworld biomes).
     pub fn adapt_biome<'a>(&self, biome: &'a str) -> &'a str {
-        let clean = biome.strip_prefix("minecraft:").unwrap_or(biome);
-        if !matches!(self, McVersion::V26_3) {
-            if clean == "dappled_forest" {
-                return "minecraft:forest";
-            }
-            if clean == "sulfur_caves" {
-                return "minecraft:dripstone_caves";
+        // (applies to targets strictly older than this rank, biome, replacement) newest first; the chain
+        // is re-run so `cherry_grove` -> `meadow` -> `plains` on 1.17.1.
+        const RENAMES: &[(u8, &str, &str)] = &[
+            (7, "dappled_forest", "minecraft:forest"),
+            (7, "sulfur_caves", "minecraft:dripstone_caves"),
+            (6, "pale_garden", "minecraft:dark_forest"),
+            (4, "cherry_grove", "minecraft:meadow"),
+            (3, "deep_dark", "minecraft:dripstone_caves"),
+            (3, "mangrove_swamp", "minecraft:swamp"),
+            (2, "windswept_hills", "minecraft:mountains"),
+            (2, "windswept_forest", "minecraft:wooded_mountains"),
+            (
+                2,
+                "windswept_gravelly_hills",
+                "minecraft:gravelly_mountains",
+            ),
+            (2, "windswept_savanna", "minecraft:shattered_savanna"),
+            (2, "snowy_plains", "minecraft:snowy_tundra"),
+            (2, "old_growth_pine_taiga", "minecraft:giant_tree_taiga"),
+            (2, "old_growth_spruce_taiga", "minecraft:giant_spruce_taiga"),
+            (2, "old_growth_birch_forest", "minecraft:tall_birch_forest"),
+            (2, "sparse_jungle", "minecraft:jungle_edge"),
+            (2, "stony_shore", "minecraft:stone_shore"),
+            (2, "wooded_badlands", "minecraft:wooded_badlands_plateau"),
+            (2, "meadow", "minecraft:plains"),
+            (2, "grove", "minecraft:snowy_taiga"),
+            (2, "snowy_slopes", "minecraft:snowy_tundra"),
+            (2, "jagged_peaks", "minecraft:mountains"),
+            (2, "frozen_peaks", "minecraft:mountains"),
+            (2, "stony_peaks", "minecraft:mountains"),
+        ];
+        let rank = self.rank();
+        let mut cur: &'a str = biome;
+        for (limit, from, to) in RENAMES {
+            if rank < *limit && cur.strip_prefix("minecraft:").unwrap_or(cur) == *from {
+                cur = *to;
             }
         }
-        if !matches!(self, McVersion::V1_21_11 | McVersion::V26_3) && clean == "pale_garden" {
-            "minecraft:dark_forest"
-        } else {
-            biome
-        }
+        cur
     }
 
-    /// Detect which of the 4 supported MC versions (`1.20.1`, `1.21.1`, `1.21.11`, `26.3`) match a mod's
+    /// Detect which of the supported MC versions (`1.12.2` .. `26.3`) match a mod's
     /// declared version range or JAR filename!
     pub fn match_mod_versions(range_hint: &str, filename: &str) -> Vec<String> {
         let mut out = Vec::new();
@@ -543,6 +1416,16 @@ impl McVersion {
             || combined.contains("[26.")
             || combined.contains(">=26");
 
+        for (tok_a, tok_b, name) in [
+            ("1.12.2", "1.12.x", "1.12.2"),
+            ("1.17.1", "1.17.x", "1.17.1"),
+            ("1.18.1", "1.18.x", "1.18.1"),
+            ("1.19.4", "1.19.x", "1.19.4"),
+        ] {
+            if combined.contains(tok_a) || combined.contains(tok_b) {
+                out.push(name.to_string());
+            }
+        }
         if has_1201 {
             out.push("1.20.1".to_string());
         }
@@ -605,6 +1488,7 @@ mod tests {
         assert_eq!(McVersion::default(), McVersion::V1_21_11);
         assert_eq!(McVersion::V1_20_1.data_version(), 3465);
         assert_eq!(McVersion::V1_21_1.data_version(), 3955);
+        assert_eq!(McVersion::V1_20_1.y_range(), (-64, 319));
         assert_eq!(McVersion::V1_21_11.data_version(), 4671);
         assert_eq!(McVersion::V26_3.data_version(), 5023);
         assert_eq!(McVersion::V26_3.pack_format(), 121);
@@ -743,5 +1627,273 @@ mod tests {
             McVersion::V1_20_1.substitute_vanilla_block("cherry_planks"),
             None
         ); // 1.20.0 native!
+    }
+
+    const ALL: [McVersion; 8] = [
+        McVersion::V1_12_2,
+        McVersion::V1_17_1,
+        McVersion::V1_18_1,
+        McVersion::V1_19_4,
+        McVersion::V1_20_1,
+        McVersion::V1_21_1,
+        McVersion::V1_21_11,
+        McVersion::V26_3,
+    ];
+
+    #[test]
+    fn test_legacy_versions_parse_strings_and_registry_numbers() {
+        let rows = [
+            ("1.12.2", McVersion::V1_12_2, 1343, 3, 4, (0, 255), false),
+            ("1.17.1", McVersion::V1_17_1, 2730, 7, 5, (0, 255), true),
+            ("1.18.1", McVersion::V1_18_1, 2865, 8, 6, (-64, 319), true),
+            ("1.19.4", McVersion::V1_19_4, 3337, 12, 6, (-64, 319), true),
+            ("1.20.1", McVersion::V1_20_1, 3465, 15, 6, (-64, 319), true),
+        ];
+        for (s, v, dv, pf, lit, yr, flat) in rows {
+            assert_eq!(McVersion::parse(s).unwrap(), v, "{s}");
+            assert_eq!(McVersion::parse(&format!("mc{s}")).unwrap(), v);
+            assert_eq!(v.as_str(), s);
+            assert_eq!(v.data_version(), dv, "{s}");
+            assert_eq!(v.pack_format(), pf, "{s}");
+            assert_eq!(v.default_litematic_version(), lit, "{s}");
+            assert_eq!(v.y_range(), yr, "{s}");
+            assert_eq!(v.is_flattened(), flat, "{s}");
+            // serde name must round-trip as the version string
+            assert_eq!(serde_json::to_string(&v).unwrap(), format!("\"{s}\""));
+        }
+        // ranks are chronological even though the enum order is not
+        let mut ranks: Vec<u8> = ALL.iter().map(|v| v.rank()).collect();
+        ranks.sort_unstable();
+        assert_eq!(ranks, (0..8).collect::<Vec<u8>>());
+        // the 1.20.1-and-older NBT dialect applies to the new targets as well
+        for v in [
+            McVersion::V1_12_2,
+            McVersion::V1_17_1,
+            McVersion::V1_18_1,
+            McVersion::V1_19_4,
+        ] {
+            assert!(v.uses_json_text_components() && v.uses_legacy_item_count());
+            assert!(v.uses_legacy_banner_patterns() && !v.uses_12111_level_schema());
+            assert!(!v.uses_front_back_sign_text());
+        }
+        assert!(McVersion::V1_20_1.uses_front_back_sign_text());
+        assert!(!McVersion::V1_18_1.supports_display_entities());
+        assert!(McVersion::V1_19_4.supports_display_entities());
+        let err = McVersion::parse("1.8").unwrap_err();
+        assert!(
+            err.contains("1.12.2 / 1.17.1 / 1.18.1 / 1.19.4 / 1.20.1 / 1.21.1 / 1.21.11 / 26.3")
+        );
+    }
+
+    #[test]
+    fn test_export_refusals() {
+        for f in ["litematic", "schem", "world", "datapack", "mod import"] {
+            let msg = McVersion::V1_12_2.export_refusal(f).expect(f);
+            assert!(msg.contains(".schematic"), "{msg}");
+        }
+        assert!(McVersion::V1_12_2.export_refusal("schematic").is_none());
+        for v in [McVersion::V1_17_1, McVersion::V1_18_1, McVersion::V1_19_4] {
+            assert!(v.export_refusal("world").is_some());
+            assert!(v.export_refusal("litematic").is_none());
+            assert!(v.export_refusal("schem").is_none());
+        }
+        assert!(McVersion::V1_20_1.export_refusal("world").is_none());
+    }
+
+    #[test]
+    fn test_substitution_chain_downgrades_in_order() {
+        // 1.20 blocks vanish in 1.19.4 and below, 1.19 blocks in 1.18.1 and below
+        assert_eq!(
+            McVersion::V1_20_1.substitute_vanilla_block("cherry_planks"),
+            None
+        );
+        assert_eq!(
+            McVersion::V1_19_4.substitute_vanilla_block("cherry_planks"),
+            Some("birch_planks")
+        );
+        assert_eq!(
+            McVersion::V1_19_4.substitute_vanilla_block("oak_hanging_sign"),
+            Some("oak_sign")
+        );
+        assert_eq!(
+            McVersion::V1_19_4.substitute_vanilla_block("mangrove_planks"),
+            None
+        );
+        assert_eq!(
+            McVersion::V1_18_1.substitute_vanilla_block("mangrove_planks"),
+            Some("crimson_planks")
+        );
+        assert_eq!(
+            McVersion::V1_18_1.substitute_vanilla_block("deepslate"),
+            None
+        );
+        assert_eq!(
+            McVersion::V1_17_1.substitute_vanilla_block("deepslate"),
+            None
+        );
+        // earlier downgrades are re-run through the later tables (never end on a missing block)
+        assert_eq!(
+            McVersion::V1_18_1.substitute_vanilla_block("copper_bulb"),
+            Some("glowstone")
+        ); // copper_bulb -> ochre_froglight (1.19) -> glowstone
+        assert_eq!(
+            McVersion::V1_19_4.substitute_vanilla_block("copper_bulb"),
+            Some("ochre_froglight")
+        );
+        assert_eq!(
+            McVersion::V1_12_2.substitute_vanilla_block("heavy_core"),
+            Some("coal_block")
+        ); // heavy_core -> blackstone -> coal_block
+        assert_eq!(
+            McVersion::V1_12_2.substitute_vanilla_block("vault"),
+            Some("polished_andesite")
+        ); // vault -> polished_deepslate -> polished_andesite
+        assert_eq!(
+            McVersion::V1_12_2.substitute_vanilla_block("poplar_shelf"),
+            Some("bookshelf")
+        );
+    }
+
+    #[test]
+    fn test_1122_never_holds_a_block_absent_from_1122() {
+        let samples = [
+            "deepslate",
+            "cobbled_deepslate",
+            "deepslate_bricks",
+            "deepslate_diamond_ore",
+            "blackstone",
+            "polished_blackstone_stairs",
+            "copper_block",
+            "cut_copper_stairs",
+            "oxidized_copper",
+            "azalea",
+            "moss_block",
+            "stripped_oak_log",
+            "stripped_crimson_stem",
+            "spruce_trapdoor",
+            "acacia_button",
+            "dark_oak_pressure_plate",
+            "birch_sign",
+            "oak_hanging_sign",
+            "smooth_stone",
+            "tuff",
+            "calcite",
+            "dripstone_block",
+            "amethyst_block",
+            "amethyst_cluster",
+            "candle",
+            "white_candle",
+            "kelp",
+            "seagrass",
+            "tube_coral_block",
+            "dead_brain_coral_fan",
+            "cherry_log",
+            "bamboo_mosaic_slab",
+            "mangrove_leaves",
+            "sculk",
+            "lantern",
+            "chain",
+            "andesite_stairs",
+            "stone_slab",
+            "mud_brick_wall",
+            "prismarine_slab",
+            "pale_oak_planks",
+            "poplar_planks",
+            "white_concrete_stairs",
+            "light_blue_bed",
+            "red_banner",
+            "pumpkin",
+            "grindstone",
+            "bell",
+        ];
+        for n in samples {
+            let r = McVersion::V1_12_2.substitute_vanilla_block(n).unwrap_or(n);
+            assert!(
+                McVersion::is_1122_vanilla_block(r),
+                "{n} -> {r} is not a 1.12.2 block"
+            );
+            assert_eq!(
+                McVersion::V1_12_2.substitute_vanilla_block(r),
+                None,
+                "{n} -> {r}"
+            );
+        }
+        // unknown things become air, never stone
+        assert_eq!(
+            McVersion::V1_12_2.substitute_vanilla_block("bell"),
+            Some("air")
+        );
+        assert_eq!(
+            McVersion::V1_12_2.substitute_vanilla_block("not_a_block"),
+            Some("air")
+        );
+        assert_eq!(
+            McVersion::V1_12_2.substitute_vanilla_block("deepslate"),
+            Some("stone")
+        );
+        assert_eq!(
+            McVersion::V1_12_2.substitute_vanilla_block("cut_copper_stairs"),
+            Some("red_sandstone_stairs")
+        );
+        assert_eq!(
+            McVersion::V1_12_2.substitute_vanilla_block("candle"),
+            Some("torch")
+        );
+        assert_eq!(
+            McVersion::V1_12_2.substitute_vanilla_block("amethyst_block"),
+            Some("purple_stained_glass")
+        );
+        assert_eq!(
+            McVersion::V1_12_2.substitute_vanilla_block("spruce_trapdoor"),
+            Some("oak_trapdoor")
+        );
+        assert_eq!(
+            McVersion::V1_12_2.substitute_vanilla_block("stripped_birch_log"),
+            Some("birch_log")
+        );
+    }
+
+    #[test]
+    fn test_biome_adaptation_by_version() {
+        assert_eq!(
+            McVersion::V1_20_1.adapt_biome("minecraft:cherry_grove"),
+            "minecraft:cherry_grove"
+        );
+        assert_eq!(
+            McVersion::V1_21_11.adapt_biome("minecraft:cherry_grove"),
+            "minecraft:cherry_grove"
+        );
+        assert_eq!(
+            McVersion::V1_19_4.adapt_biome("minecraft:cherry_grove"),
+            "minecraft:meadow"
+        );
+        assert_eq!(
+            McVersion::V1_18_1.adapt_biome("minecraft:mangrove_swamp"),
+            "minecraft:swamp"
+        );
+        assert_eq!(
+            McVersion::V1_19_4.adapt_biome("minecraft:mangrove_swamp"),
+            "minecraft:mangrove_swamp"
+        );
+        assert_eq!(
+            McVersion::V1_17_1.adapt_biome("minecraft:windswept_hills"),
+            "minecraft:mountains"
+        );
+        assert_eq!(
+            McVersion::V1_17_1.adapt_biome("minecraft:cherry_grove"),
+            "minecraft:plains"
+        );
+        assert_eq!(
+            McVersion::V1_18_1.adapt_biome("minecraft:windswept_hills"),
+            "minecraft:windswept_hills"
+        );
+        assert_eq!(
+            McVersion::V1_21_1.adapt_biome("minecraft:pale_garden"),
+            "minecraft:dark_forest"
+        );
+        assert_eq!(
+            McVersion::V26_3.adapt_biome("minecraft:dappled_forest"),
+            "minecraft:dappled_forest"
+        );
     }
 }

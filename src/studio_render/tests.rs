@@ -944,3 +944,24 @@ fn test_v141_letterbox_day_to_night_and_camera_path_exports() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn test_request_sky_fields_default_to_none_and_resolve() {
+    let exports = std::env::temp_dir().join("ouranix_test_sky_req").join("exports");
+    // Old requests without the new fields deserialize and render as before (sky = None).
+    let mut old: StudioRenderRequest = serde_json::from_str(r#"{"quality":"cinematic"}"#).unwrap();
+    old.resolve_sky(&exports).unwrap();
+    assert!(old.sky.is_none());
+    assert!(build_render_settings(&old, 1, 0.0, None).sky.is_none());
+
+    let mut nether: StudioRenderRequest = serde_json::from_str(r#"{"dimension":"nether"}"#).unwrap();
+    nether.resolve_sky(&exports).unwrap();
+    assert!(nether.sky.is_some());
+    assert!(build_render_settings(&nether, 1, 0.0, None).sky.is_some());
+
+    // "sky" is never read from JSON, and unknown dimensions are errors.
+    let forged: StudioRenderRequest = serde_json::from_str(r#"{"sky":{"stars":1.0}}"#).unwrap();
+    assert!(forged.sky.is_none());
+    let mut bad: StudioRenderRequest = serde_json::from_str(r#"{"dimension":"aether"}"#).unwrap();
+    assert!(bad.resolve_sky(&exports).is_err());
+}

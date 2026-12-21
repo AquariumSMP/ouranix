@@ -338,7 +338,7 @@ pub(super) async fn handle_studio_preset(
             .get("keyframes")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
-        let s_req = crate::studio_render::StudioRenderRequest {
+        let mut s_req = crate::studio_render::StudioRenderRequest {
             mode: s_mode.to_string(),
             quality: args
                 .get("quality")
@@ -490,7 +490,17 @@ pub(super) async fn handle_studio_preset(
                 .get("label")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string()),
+            dimension: args
+                .get("dimension")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            sky_preset: args
+                .get("sky_preset")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            sky: None,
         };
+        s_req.resolve_sky(&state.exports_dir)?;
         let (scratch, hist_steps) = {
             let w = wf.world.read();
             (

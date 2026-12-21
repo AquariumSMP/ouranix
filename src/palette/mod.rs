@@ -629,11 +629,20 @@ impl Palette {
             ));
         }
 
-        // 2. Apply target MC version adaptation (`26.3` -> `1.21.11` -> `1.21.1` / `1.20.1`)!
+        // 2. Apply target MC version adaptation (`26.3` -> `1.21.11` -> `1.21.1` -> ... -> `1.12.2`)!
         let resolved = match target_ver.substitute_vanilla_block(&resolved_canonical) {
             Some(sub) => sub.to_string(),
             None => resolved_canonical.clone(),
         };
+
+        if resolved == "air" && resolved_canonical != "air" {
+            warnings.push(format!(
+                "WARN: block '{}' has no equivalent in MC {} -> air",
+                resolved_canonical,
+                target_ver.as_str()
+            ));
+            return ("minecraft:air".to_string(), resolved, warnings);
+        }
 
         // 3. Keep blockstate properties ONLY when compatible with the final resolved block!
         if resolved_canonical.ends_with("_shelf") && resolved == "chiseled_bookshelf" {

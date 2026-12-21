@@ -172,7 +172,7 @@ pub(super) async fn dispatch(
             let ver_s = args
                 .get("mc_version")
                 .and_then(|v| v.as_str())
-                .ok_or("Missing required 'mc_version' (1.20.1 | 1.21.1 | 1.21.11)")?;
+                .ok_or("Missing required 'mc_version' (1.12.2 | 1.17.1 | 1.18.1 | 1.19.4 | 1.20.1 | 1.21.1 | 1.21.11 | 26.3)")?;
             let ver = McVersion::parse(ver_s)?;
             let convert_existing = args
                 .get("convert_existing")
@@ -182,13 +182,13 @@ pub(super) async fn dispatch(
                 .get("mod_loader")
                 .and_then(|v| v.as_str())
                 .map(normalize_mod_loader);
-            let (converted, subs, dirty, info, displays) = {
+            let (converted, subs, dirty, warnings, info, displays) = {
                 let mut w = wf.world.write();
                 if let Some(ref ld) = loader_opt {
                     w.mod_loader = ld.clone();
                 }
-                let (c, s, d) = w.set_mc_version(ver, convert_existing);
-                (c, s, d, w.info(), w.display_entities.clone())
+                let (c, s, d, wr) = w.set_mc_version(ver, convert_existing);
+                (c, s, d, wr, w.info(), w.display_entities.clone())
             };
             let act = if converted > 0 {
                 format!(
@@ -217,6 +217,7 @@ pub(super) async fn dispatch(
                 "mod_loader": info.mod_loader,
                 "converted_blocks": converted,
                 "substitutions": subs,
+                "warnings": warnings,
                 "world": info
             })))
         }

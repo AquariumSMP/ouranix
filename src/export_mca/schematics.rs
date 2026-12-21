@@ -21,7 +21,49 @@ pub struct SchemExportResult {
     pub block_entities: usize,
     pub display_entities: usize,
     pub vanilla_entities: usize,
+    /// Legacy `.schematic` only: blocks with no MC 1.12.2 equivalent, written as air.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub unmapped_blocks: usize,
+    /// Non-fatal fidelity notes (dropped entities, out-of-range heights, unmapped blocks, ...).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub elapsed_sec: f64,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// Warning when the exported `y0..=y1` range does not fit in `ver`'s build height.
+fn y_range_warning(ver: McVersion, y0: i32, y1: i32) -> Option<String> {
+    let (lo, hi) = ver.y_range();
+    (y0 < lo || y1 > hi).then(|| {
+        format!(
+            "build spans y {}..{} but MC {} only holds y {}..{}; blocks outside will be cut off when pasted",
+            y0,
+            y1,
+            ver.as_str(),
+            lo,
+            hi
+        )
+    })
+}
+
+/// Display entities only exist since MC 1.19.4: older targets drop them (with a warning).
+fn drop_unsupported_display<'a>(
+    ver: McVersion,
+    de: Vec<&'a crate::world::DisplayEntity>,
+    warnings: &mut Vec<String>,
+) -> Vec<&'a crate::world::DisplayEntity> {
+    if ver.supports_display_entities() || de.is_empty() {
+        return de;
+    }
+    warnings.push(format!(
+        "{} display entities dropped: MC {} has no block/item/text display entities (added in 1.19.4)",
+        de.len(),
+        ver.as_str()
+    ));
+    Vec::new()
 }
 
 pub fn export_schem_v3(
@@ -34,7 +76,11 @@ pub fn export_schem_v3(
     crate::lock_order::assert_no_world_lock_for_io("export_schem_v3");
     let t0 = Instant::now();
     let ver = ver_override.unwrap_or(world.mc_version);
+    if let Some(msg) = ver.export_refusal("schem") {
+        return Err(msg);
+    }
     let [x0, y0, z0, x1, y1, z1] = resolve_export_bounds(world, bounds_opt)?;
+    let mut warnings: Vec<String> = y_range_warning(ver, y0, y1).into_iter().collect();
 
     let sw = x1 - x0 + 1;
     let sh = y1 - y0 + 1;
@@ -173,6 +219,7 @@ pub fn export_schem_v3(
                 && de.pos[2] <= z1 as f64 + 1.5
         })
         .collect();
+    let in_bounds_de = drop_unsupported_display(ver, in_bounds_de, &mut warnings);
     let in_bounds_ve: Vec<&crate::world::VanillaEntity> = world
         .vanilla_entities
         .iter()
@@ -253,6 +300,8 @@ pub fn export_schem_v3(
         block_entities: block_entities.len(),
         display_entities: in_bounds_de.len(),
         vanilla_entities: in_bounds_ve.len(),
+        unmapped_blocks: 0,
+        warnings,
         elapsed_sec: (t0.elapsed().as_secs_f64() * 100.0).round() / 100.0,
     })
 }
@@ -367,18 +416,21 @@ pub fn export_litematic_with_version(
     crate::lock_order::assert_no_world_lock_for_io("export_litematic_with_version");
     let t0 = Instant::now();
     let ver = ver_override.unwrap_or(world.mc_version);
+    if let Some(msg) = ver.export_refusal("litematic") {
+        return Err(msg);
+    }
     let lit_ver = match litematic_ver_override {
-        Some(6) => 6,
-        Some(7) => 7,
+        Some(v @ 5..=7) => v,
         Some(other) => {
             return Err(format!(
-                "不支持的 Litematica 投影格式版本 v{}（仅支持 v6 或 v7）",
+                "不支持的 Litematica 投影格式版本 v{}（仅支持 v5 / v6 / v7）",
                 other
             ));
         }
         None => ver.default_litematic_version(),
     };
     let [x0, y0, z0, x1, y1, z1] = resolve_export_bounds(world, bounds_opt)?;
+    let mut warnings: Vec<String> = y_range_warning(ver, y0, y1).into_iter().collect();
     let sw = x1 - x0 + 1;
     let sh = y1 - y0 + 1;
     let sd = z1 - z0 + 1;
@@ -507,6 +559,7 @@ pub fn export_litematic_with_version(
                 && de.pos[2] <= z1 as f64 + 1.5
         })
         .collect();
+    let in_bounds_de = drop_unsupported_display(ver, in_bounds_de, &mut warnings);
     let in_bounds_ve: Vec<&crate::world::VanillaEntity> = world
         .vanilla_entities
         .iter()
@@ -587,251 +640,145 @@ pub fn export_litematic_with_version(
         block_entities: block_entities.len(),
         display_entities: in_bounds_de.len(),
         vanilla_entities: in_bounds_ve.len(),
+        unmapped_blocks: 0,
+        warnings,
         elapsed_sec: (t0.elapsed().as_secs_f64() * 100.0).round() / 100.0,
     })
 }
 
-pub(super) fn legacy_color_meta(prefix: &str) -> Option<u8> {
-    match prefix {
-        "white" => Some(0),
-        "orange" => Some(1),
-        "magenta" => Some(2),
-        "light_blue" => Some(3),
-        "yellow" => Some(4),
-        "lime" => Some(5),
-        "pink" => Some(6),
-        "gray" => Some(7),
-        "light_gray" => Some(8),
-        "cyan" => Some(9),
-        "purple" => Some(10),
-        "blue" => Some(11),
-        "brown" => Some(12),
-        "green" => Some(13),
-        "red" => Some(14),
-        "black" => Some(15),
+/// One `(id, meta)` pair whose `legacy_block_to_modern` output has the block state `props`.
+struct LegacyCand {
+    id: u8,
+    meta: u8,
+    props: Vec<(String, String)>,
+}
+
+/// Inverse of `import_world::legacy::legacy_block_to_modern`, indexed by modern base name.
+/// Built from the importer itself, so every block the importer can read can be written back and the
+/// two directions can never drift apart (covered by `legacy_roundtrip_every_id_meta`).
+fn legacy_inverse() -> &'static HashMap<String, Vec<LegacyCand>> {
+    static INV: std::sync::OnceLock<HashMap<String, Vec<LegacyCand>>> = std::sync::OnceLock::new();
+    INV.get_or_init(|| {
+        let mut inv: HashMap<String, Vec<LegacyCand>> = HashMap::new();
+        for id in 1u16..=255 {
+            for meta in 0u8..16 {
+                let spec = crate::import_world::legacy::legacy_block_to_modern(id, meta);
+                // The importer's catch-all for ids it does not know is plain stone: not a real mapping.
+                if id != 1 && spec == "minecraft:stone" {
+                    continue;
+                }
+                // id 97 is the silverfish block: the importer reads it as plain stone bricks, but it must
+                // never be written back (id 98 is the real stone brick block).
+                if id == 97 {
+                    continue;
+                }
+                let (name, props) = parse_spec_props(&spec);
+                let base = name.strip_prefix("minecraft:").unwrap_or(name);
+                if matches!(base, "air" | "cave_air" | "void_air") {
+                    continue;
+                }
+                inv.entry(base.to_string()).or_default().push(LegacyCand {
+                    id: id as u8,
+                    meta,
+                    props: props
+                        .into_iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                });
+            }
+        }
+        inv
+    })
+}
+
+/// Meta the importer cannot express with block state alone (several metas give the same state):
+/// pick the one that behaves best in-game (still water/lava, floor torches, ...).
+const LEGACY_PREFERRED: &[(&str, u8, u8)] = &[
+    ("water", 9, 0),
+    ("lava", 11, 0),
+    ("torch", 50, 5),
+    ("redstone_torch", 76, 5),
+    ("redstone_ore", 73, 0),
+    ("lever", 69, 5),
+    ("stone_button", 77, 5),
+    ("oak_button", 143, 5),
+    ("end_rod", 198, 1),
+    // all-outside texture instead of the "pores on every side" meta 0
+    ("brown_mushroom_block", 99, 14),
+    ("red_mushroom_block", 100, 14),
+];
+
+/// Vanilla block-state default of a property when the spec omits it.
+fn legacy_prop_default(key: &str) -> Option<&'static str> {
+    match key {
+        "facing" => Some("north"),
+        "half" | "type" => Some("bottom"),
+        "axis" => Some("y"),
+        "open" => Some("false"),
         _ => None,
     }
 }
 
-pub(super) fn modern_block_to_legacy(full_spec: &str) -> (u8, u8) {
+/// Convert a modern flattened block spec to MC 1.12.2 `(block id, meta)`. `None` means the block has no
+/// 1.12.2 representation (the caller must warn and write air, never stone).
+pub(super) fn modern_block_to_legacy(full_spec: &str) -> Option<(u8, u8)> {
     let (raw_name, props) = parse_spec_props(full_spec);
     let base = raw_name.strip_prefix("minecraft:").unwrap_or(raw_name);
-    let get_p =
-        |k: &str| -> Option<&str> { props.iter().find(|&&(pk, _)| pk == k).map(|&(_, v)| v) };
-
-    if base == "air" || base == "cave_air" || base == "void_air" {
-        return (0, 0);
+    if matches!(base, "air" | "cave_air" | "void_air") {
+        return Some((0, 0));
     }
-
-    // 16-color families first (covers virtually all MapArt + decorative blocks!)
-    if let Some(c) = base.strip_suffix("_wool").and_then(legacy_color_meta) {
-        return (35, c);
+    // 1.20.1 and older spell the tall-grass plant `grass`; the importer reads it as `short_grass`.
+    let base = if base == "grass" { "short_grass" } else { base };
+    if let Some(&(_, id, meta)) = LEGACY_PREFERRED.iter().find(|(n, _, _)| *n == base) {
+        return Some((id, meta));
     }
-    if let Some(c) = base.strip_suffix("_carpet").and_then(legacy_color_meta) {
-        return (171, c);
-    }
-    if let Some(c) = base.strip_suffix("_concrete").and_then(legacy_color_meta) {
-        return (251, c);
-    }
-    if let Some(c) = base
-        .strip_suffix("_concrete_powder")
-        .and_then(legacy_color_meta)
-    {
-        return (252, c);
-    }
-    if let Some(c) = base.strip_suffix("_terracotta").and_then(legacy_color_meta) {
-        return (159, c);
-    }
-    if let Some(c) = base
-        .strip_suffix("_stained_glass")
-        .and_then(legacy_color_meta)
-    {
-        return (95, c);
-    }
-    if let Some(c) = base
-        .strip_suffix("_stained_glass_pane")
-        .and_then(legacy_color_meta)
-    {
-        return (160, c);
-    }
-    if let Some(c) = base
-        .strip_suffix("_glazed_terracotta")
-        .and_then(legacy_color_meta)
-    {
-        return (235 + c, 0);
-    }
-
-    // Stairs (facing + half)
-    let stair_id = match base {
-        "oak_stairs" => Some(53),
-        "cobblestone_stairs" => Some(67),
-        "brick_stairs" => Some(108),
-        "stone_brick_stairs" => Some(109),
-        "nether_brick_stairs" => Some(114),
-        "sandstone_stairs" => Some(128),
-        "spruce_stairs" => Some(134),
-        "birch_stairs" => Some(135),
-        "jungle_stairs" => Some(136),
-        "quartz_stairs" => Some(156),
-        "acacia_stairs" => Some(163),
-        "dark_oak_stairs" => Some(164),
-        "red_sandstone_stairs" => Some(180),
-        "purpur_stairs" => Some(203),
-        _ if base.ends_with("_stairs") => Some(109),
-        _ => None,
+    let cands = legacy_inverse().get(base)?;
+    let given = |k: &str| -> Option<&str> {
+        props
+            .iter()
+            .find(|&&(pk, _)| pk == k)
+            .map(|&(_, v)| v)
+            .or_else(|| legacy_prop_default(k))
     };
-    if let Some(sid) = stair_id {
-        let fm = match get_p("facing").unwrap_or("east") {
-            "west" => 1,
-            "south" => 2,
-            "north" => 3,
-            _ => 0,
+    // Best candidate = fewest conflicting properties, then most matching ones, then lowest (id, meta).
+    let mut best: Option<(&LegacyCand, usize, usize)> = None;
+    for c in cands {
+        let (mut ok, mut bad) = (0usize, 0usize);
+        for (k, v) in &c.props {
+            match given(k) {
+                Some(g) if g == v => ok += 1,
+                Some(_) => bad += 1,
+                None => {}
+            }
+        }
+        let better = match best {
+            None => true,
+            Some((_, bo, bb)) => bad < bb || (bad == bb && ok > bo),
         };
-        let hm = if get_p("half") == Some("top") { 4 } else { 0 };
-        return (sid, fm | hm);
+        if better {
+            best = Some((c, ok, bad));
+        }
     }
-
-    // Logs (with axis!)
-    let log_info = match base {
-        "oak_log" => Some((17, 0)),
-        "spruce_log" => Some((17, 1)),
-        "birch_log" => Some((17, 2)),
-        "jungle_log" => Some((17, 3)),
-        "acacia_log" => Some((162, 0)),
-        "dark_oak_log" => Some((162, 1)),
-        _ => None,
-    };
-    if let Some((lid, sub)) = log_info {
-        let ax = match get_p("axis").unwrap_or("y") {
-            "x" => 4,
-            "z" => 8,
-            _ => 0,
-        };
-        return (lid, sub | ax);
+    let (c, _, _) = best?;
+    // Upper half of a double plant (sunflower, lilac, tall grass, large fern, rose bush, peony).
+    if c.id == 175 && given("half") == Some("upper") {
+        return Some((175, 8));
     }
-
-    // Slabs
-    let top_bit = if get_p("type") == Some("top") { 8 } else { 0 };
-    let is_double = get_p("type") == Some("double");
-    match base {
-        "stone" => (1, 0),
-        "granite" => (1, 1),
-        "polished_granite" => (1, 2),
-        "diorite" => (1, 3),
-        "polished_diorite" => (1, 4),
-        "andesite" => (1, 5),
-        "polished_andesite" => (1, 6),
-        "grass_block" => (2, 0),
-        "dirt" => (3, 0),
-        "coarse_dirt" => (3, 1),
-        "podzol" => (3, 2),
-        "cobblestone" | "cobbled_deepslate" => (4, 0),
-        "oak_planks" => (5, 0),
-        "spruce_planks" => (5, 1),
-        "birch_planks" => (5, 2),
-        "jungle_planks" => (5, 3),
-        "acacia_planks" => (5, 4),
-        "dark_oak_planks" => (5, 5),
-        "bedrock" => (7, 0),
-        "water" => (9, 0),
-        "lava" => (11, 0),
-        "sand" => (12, 0),
-        "red_sand" => (12, 1),
-        "gravel" => (13, 0),
-        "oak_leaves" => (18, 4),
-        "spruce_leaves" => (18, 5),
-        "birch_leaves" => (18, 6),
-        "jungle_leaves" => (18, 7),
-        "acacia_leaves" => (161, 4),
-        "dark_oak_leaves" => (161, 5),
-        "sponge" => (19, 0),
-        "glass" => (20, 0),
-        "lapis_block" => (22, 0),
-        "sandstone" | "smooth_sandstone" => (24, 0),
-        "chiseled_sandstone" => (24, 1),
-        "cut_sandstone" => (24, 2),
-        "gold_block" => (41, 0),
-        "iron_block" | "raw_iron_block" => (42, 0),
-        "smooth_stone_slab" => (if is_double { 43 } else { 44 }, top_bit),
-        "sandstone_slab" => (if is_double { 43 } else { 44 }, 1 | top_bit),
-        "cobblestone_slab" => (if is_double { 43 } else { 44 }, 3 | top_bit),
-        "brick_slab" => (if is_double { 43 } else { 44 }, 4 | top_bit),
-        "stone_brick_slab" => (if is_double { 43 } else { 44 }, 5 | top_bit),
-        "nether_brick_slab" => (if is_double { 43 } else { 44 }, 6 | top_bit),
-        "quartz_slab" => (if is_double { 43 } else { 44 }, 7 | top_bit),
-        "oak_slab" => (if is_double { 125 } else { 126 }, top_bit),
-        "spruce_slab" => (if is_double { 125 } else { 126 }, 1 | top_bit),
-        "birch_slab" => (if is_double { 125 } else { 126 }, 2 | top_bit),
-        "jungle_slab" => (if is_double { 125 } else { 126 }, 3 | top_bit),
-        "acacia_slab" => (if is_double { 125 } else { 126 }, 4 | top_bit),
-        "dark_oak_slab" => (if is_double { 125 } else { 126 }, 5 | top_bit),
-        "bricks" => (45, 0),
-        "bookshelf" | "chiseled_bookshelf" => (47, 0),
-        "mossy_cobblestone" => (48, 0),
-        "obsidian" => (49, 0),
-        "torch" => (50, 5),
-        "chest" => (54, 2),
-        "diamond_block" => (57, 0),
-        "crafting_table" => (58, 0),
-        "snow" => (78, 0),
-        "ice" => (79, 0),
-        "snow_block" => (80, 0),
-        "clay" => (82, 0),
-        "oak_fence" => (85, 0),
-        "netherrack" => (87, 0),
-        "soul_sand" => (88, 0),
-        "glowstone" => (89, 0),
-        "stone_bricks" | "deepslate_bricks" | "deepslate_tiles" => (98, 0),
-        "mossy_stone_bricks" => (98, 1),
-        "cracked_stone_bricks" => (98, 2),
-        "chiseled_stone_bricks" => (98, 3),
-        "mushroom_stem" => (99, 10),
-        "iron_bars" => (101, 0),
-        "glass_pane" => (102, 0),
-        "mycelium" => (110, 0),
-        "nether_bricks" | "crimson_hyphae" => (112, 0),
-        "end_stone" => (121, 0),
-        "redstone_lamp" => (123, 0),
-        "emerald_block" => (133, 0),
-        "beacon" => (138, 0),
-        "cobblestone_wall" => (139, 0),
-        "redstone_block" => (152, 0),
-        "quartz_block" | "smooth_quartz" | "calcite" => (155, 0),
-        "chiseled_quartz_block" => (155, 1),
-        "quartz_pillar" => (155, 2),
-        "slime_block" => (165, 0),
-        "prismarine" => (168, 0),
-        "prismarine_bricks" | "warped_planks" => (168, 1),
-        "dark_prismarine" | "warped_nylium" | "warped_wart_block" => (168, 2),
-        "sea_lantern" | "verdant_froglight" => (169, 0),
-        "hay_block" => (170, 0),
-        "terracotta" => (172, 0),
-        "coal_block" => (173, 0),
-        "packed_ice" => (174, 0),
-        "red_sandstone" => (179, 0),
-        "spruce_fence" => (188, 0),
-        "birch_fence" => (189, 0),
-        "jungle_fence" => (190, 0),
-        "dark_oak_fence" => (191, 0),
-        "acacia_fence" => (192, 0),
-        "end_rod" => (198, 0),
-        "purpur_block" => (201, 0),
-        "purpur_pillar" => (202, 0),
-        "end_stone_bricks" => (206, 0),
-        "magma_block" => (213, 0),
-        "nether_wart_block" | "crimson_nylium" => (214, 0),
-        "red_nether_bricks" | "crimson_planks" => (215, 0),
-        "bone_block" => (216, 0),
-        "warped_hyphae" => (159, 10),
-        "deepslate" | "tuff" | "mud" => (1, 5),
-        _ => (1, 0),
+    // Leaves from builds must never decay: set the "no decay" bit (4), keep the species bits.
+    if base.ends_with("_leaves") {
+        return Some((c.id, (c.meta & 3) | 4));
     }
+    Some((c.id, c.meta))
 }
 
 /// --------------------------------------------------------------------------
 /// v0.5.1: Classic MCEdit / WorldEdit `.schematic` Exporter (Alpha Format)
 /// Widely compatible with legacy WorldEdit, MCEdit, Amulet, and 1.12 servers!
 /// --------------------------------------------------------------------------
+/// Always writes the MC 1.12.2 palette: every block is first adapted to 1.12.2 (`McVersion::V1_12_2`
+/// substitution chain), then converted to `(id, meta)`. Blocks with no 1.12.2 equivalent are written as air
+/// and counted in `unmapped_blocks` / `warnings` (never as stone). Tile entities and entities are not
+/// written (signs, chests and banners lose their data).
 pub fn export_legacy_schematic(
     world: &World,
     bounds_opt: Option<[i32; 6]>,
@@ -840,7 +787,9 @@ pub fn export_legacy_schematic(
 ) -> Result<SchemExportResult, String> {
     crate::lock_order::assert_no_world_lock_for_io("export_legacy_schematic");
     let t0 = Instant::now();
+    let ver = McVersion::V1_12_2;
     let [x0, y0, z0, x1, y1, z1] = resolve_export_bounds(world, bounds_opt)?;
+    let mut warnings: Vec<String> = y_range_warning(ver, y0, y1).into_iter().collect();
     let sw = x1 - x0 + 1;
     let sh = y1 - y0 + 1;
     let sd = z1 - z0 + 1;
@@ -858,7 +807,10 @@ pub fn export_legacy_schematic(
         ));
     }
 
-    let mut legacy_cache: HashMap<u16, (u8, u8)> = HashMap::new();
+    // gid -> (id, meta); `None` = no 1.12.2 equivalent (written as air).
+    let mut legacy_cache: HashMap<u16, Option<(u8, u8)>> = HashMap::new();
+    let mut unmapped_kinds: BTreeMap<String, usize> = BTreeMap::new();
+    let mut unmapped_blocks = 0usize;
     let mut blocks_arr = Vec::with_capacity(vol);
     let mut data_arr = Vec::with_capacity(vol);
     let mut non_air_blocks = 0usize;
@@ -874,16 +826,63 @@ pub fn export_legacy_schematic(
                 if gid == 0 {
                     blocks_arr.push(0);
                     data_arr.push(0);
-                } else {
-                    non_air_blocks += 1;
-                    let (lid, lmeta) = *legacy_cache.entry(gid).or_insert_with(|| {
-                        modern_block_to_legacy(&world.palette.vis(gid).full_spec)
-                    });
-                    blocks_arr.push(lid);
-                    data_arr.push(lmeta);
+                    continue;
+                }
+                let mapped = *legacy_cache.entry(gid).or_insert_with(|| {
+                    let raw = &world.palette.vis(gid).full_spec;
+                    let (spec, _) = world.palette.normalize_spec_for(raw, ver);
+                    let was_air = matches!(
+                        raw.split('[').next().unwrap_or(raw),
+                        "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
+                    );
+                    // a real block that adapts to air has no 1.12.2 equivalent
+                    if spec == "minecraft:air" && !was_air {
+                        return None;
+                    }
+                    modern_block_to_legacy(&spec)
+                });
+                match mapped {
+                    Some((lid, lmeta)) => {
+                        if lid != 0 {
+                            non_air_blocks += 1;
+                        }
+                        blocks_arr.push(lid);
+                        data_arr.push(lmeta);
+                    }
+                    None => {
+                        unmapped_blocks += 1;
+                        let name = world.palette.vis(gid).base_name.to_string();
+                        *unmapped_kinds.entry(name).or_insert(0) += 1;
+                        blocks_arr.push(0);
+                        data_arr.push(0);
+                    }
                 }
             }
         }
+    }
+    if unmapped_blocks > 0 {
+        let list = unmapped_kinds
+            .iter()
+            .take(12)
+            .map(|(n, c)| format!("{} x{}", n, c))
+            .collect::<Vec<_>>()
+            .join(", ");
+        warnings.push(format!(
+            "{} blocks have no MC 1.12.2 equivalent and were written as air: {}{}",
+            unmapped_blocks,
+            list,
+            if unmapped_kinds.len() > 12 {
+                ", ..."
+            } else {
+                ""
+            }
+        ));
+    }
+    if !world.display_entities.is_empty() || !world.vanilla_entities.is_empty() {
+        warnings.push(format!(
+            "{} display/vanilla entities and all block entity data (signs, chests, banners) are not written to .schematic",
+            world.display_entities.len() + world.vanilla_entities.len()
+        ));
     }
 
     let safe_name = sanitize_export_name(world, name_override);
@@ -919,7 +918,7 @@ pub fn export_legacy_schematic(
     Ok(SchemExportResult {
         filename,
         path: out_path.to_string_lossy().to_string(),
-        mc_version: "1.12.2-alpha".to_string(),
+        mc_version: "1.12.2".to_string(),
         litematic_version: None,
         data_version: None,
         size_kb: (sz_kb * 100.0).round() / 100.0,
@@ -930,6 +929,8 @@ pub fn export_legacy_schematic(
         block_entities: 0,
         display_entities: 0,
         vanilla_entities: 0,
+        unmapped_blocks,
+        warnings,
         elapsed_sec: (t0.elapsed().as_secs_f64() * 100.0).round() / 100.0,
     })
 }

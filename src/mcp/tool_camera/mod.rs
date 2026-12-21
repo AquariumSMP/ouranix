@@ -648,6 +648,11 @@ pub(super) async fn handle_capture_camera(
         crate::gpu::RenderSettings::standard()
     };
     render_cfg.transparent_bg = is_transparent_req;
+    render_cfg.sky = crate::sky_presets::resolve(
+        &crate::sky_presets::dir_for(&state.exports_dir),
+        args.get("dimension").and_then(|v| v.as_str()),
+        args.get("sky_preset").and_then(|v| v.as_str()),
+    )?;
     let include_audit_req = args
         .get("include_audit")
         .and_then(|v| v.as_bool())
@@ -903,7 +908,7 @@ pub(super) async fn handle_capture_camera(
             let mut snap = w.clone_for_studio(false);
             let mut pkeys = std::collections::HashMap::new();
             crate::anim_tex::apply_anim_frame_for_render(&mut snap.palette, at_sec, &mut pkeys);
-            let eff_cfg = if is_cinematic_req || is_vanilla_req || is_transparent_req {
+            let eff_cfg = if is_cinematic_req || is_vanilla_req || is_transparent_req || render_cfg.sky.is_some() {
                 render_cfg.clone()
             } else {
                 crate::gpu::RenderSettings::standard()
@@ -916,7 +921,7 @@ pub(super) async fn handle_capture_camera(
             let out = out_res?;
             (out.bytes, out.renderer)
         } else {
-            let eff_cfg = if is_cinematic_req || is_vanilla_req || is_transparent_req {
+            let eff_cfg = if is_cinematic_req || is_vanilla_req || is_transparent_req || render_cfg.sky.is_some() {
                 render_cfg.clone()
             } else {
                 crate::gpu::RenderSettings::standard()
@@ -1027,6 +1032,17 @@ pub(super) async fn handle_capture_camera(
         "transparent": is_transparent_req,
         "resolution": [width, height]
     });
+    if render_cfg.sky.is_some() {
+        resp_meta["sky"] = json!(
+            args.get("sky_preset")
+                .or_else(|| args.get("dimension"))
+                .and_then(|v| v.as_str())
+        );
+        if !used_renderer.to_string().contains("gpu") {
+            resp_meta["sky_note"] =
+                json!("dimension / sky_preset is GPU-only and was ignored by the CPU renderer.");
+        }
+    }
     if let Some(ref dm) = diff_metrics_opt {
         resp_meta["diff_metrics"] = dm.clone();
         // Record completed visual diff milestone into persisted RefSpec contract

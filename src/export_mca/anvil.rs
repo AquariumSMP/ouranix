@@ -152,7 +152,15 @@ pub(super) fn sniff_level_dat_version(world_dir: &Path) -> Option<McVersion> {
         return None;
     }
     let dv = i32::from_be_bytes([nbt[vpos], nbt[vpos + 1], nbt[vpos + 2], nbt[vpos + 3]]);
-    if dv < 3700 {
+    if dv < 1500 {
+        Some(McVersion::V1_12_2)
+    } else if dv < 2800 {
+        Some(McVersion::V1_17_1)
+    } else if dv < 3100 {
+        Some(McVersion::V1_18_1)
+    } else if dv < 3463 {
+        Some(McVersion::V1_19_4)
+    } else if dv < 3700 {
         Some(McVersion::V1_20_1)
     } else if dv < 4200 {
         Some(McVersion::V1_21_1)
@@ -694,6 +702,9 @@ pub fn export_world_mc12111(
     crate::lock_order::assert_no_world_lock_for_io("export_world_mc12111");
     let t0 = Instant::now();
     let ver = ver_override.unwrap_or(world.mc_version);
+    if let Some(msg) = ver.export_refusal("world") {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, msg));
+    }
     let raw_name = name_override.unwrap_or(&world.name).trim();
     let safe_name: String = raw_name
         .chars()
@@ -985,6 +996,10 @@ pub fn patch_world_mc_inplace(
             ));
         }
     };
+
+    if let Some(msg) = ver.export_refusal("world") {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, msg));
+    }
 
     let dim_26_root = target_world_dir
         .join("dimensions")

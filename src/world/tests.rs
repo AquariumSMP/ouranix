@@ -403,3 +403,54 @@ fn test_giant_2m_block_fill_never_evicts_itself_and_undoes_cleanly() {
     assert_eq!(redone_lbl, "giant_2m_fill");
     assert!(w.info().non_air_blocks >= 2_000_000);
 }
+
+#[test]
+fn test_set_mc_version_substitutes_downgrades_and_warns_on_height() {
+    use crate::mc_version::McVersion;
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let mut w = World::new(&assets);
+    let deep = w.palette.get_or_insert("deepslate");
+    let cherry = w.palette.get_or_insert("cherry_planks");
+    let bell = w.palette.get_or_insert("bell");
+    w.set_id(0, 64, 0, deep);
+    w.set_id(1, 64, 0, cherry);
+    w.set_id(2, 64, 0, bell);
+    w.set_id(3, -20, 0, deep); // below y=0: outside the 1.12.2 / 1.17.1 build height
+
+    let (conv, subs, dirty, warnings) = w.set_mc_version(McVersion::V1_12_2, true);
+    assert_eq!(w.mc_version, McVersion::V1_12_2);
+    assert_eq!(conv, 4);
+    assert!(!dirty.is_empty());
+    assert_eq!(
+        subs.get("minecraft:deepslate").map(String::as_str),
+        Some("minecraft:stone")
+    );
+    assert_eq!(
+        subs.get("minecraft:cherry_planks").map(String::as_str),
+        Some("minecraft:birch_planks")
+    );
+    assert_eq!(
+        subs.get("minecraft:bell").map(String::as_str),
+        Some("minecraft:air")
+    );
+    // bell -> air, reported; below-range block kept (never cropped) but reported
+    assert_eq!(w.get_id(2, 64, 0), 0);
+    assert!(
+        warnings
+            .iter()
+            .any(|m| m.contains("bell x1") && m.contains("replaced by air")),
+        "{warnings:?}"
+    );
+    let stone_at = w.palette.vis(w.get_id(3, -20, 0)).base_name.clone();
+    assert_eq!(stone_at, "stone");
+    assert!(
+        warnings
+            .iter()
+            .any(|m| m.contains("outside MC 1.12.2 build height") && m.contains("0..255")),
+        "{warnings:?}"
+    );
+
+    // 1.18.1 keeps -64..319 and has no out-of-range warning for the same block
+    let (_, _, _, w2) = w.set_mc_version(McVersion::V1_18_1, true);
+    assert!(!w2.iter().any(|m| m.contains("build height")), "{w2:?}");
+}

@@ -371,7 +371,7 @@ pub fn apply_ovox_bytes(
 
 mod anvil;
 mod entities;
-mod legacy;
+pub(crate) mod legacy;
 mod nbt;
 mod schematics;
 #[cfg(test)]

@@ -727,6 +727,19 @@ pub(super) async fn api_import_mod(
     Query(q): Query<ModImportQuery>,
     body: Bytes,
 ) -> Response {
+    let active_ver = st
+        .workflows
+        .get_or_create(None, None)
+        .world
+        .read()
+        .mc_version;
+    if let Some(msg) = active_ver.export_refusal("mod import") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": msg })),
+        )
+            .into_response();
+    }
     let mods_arc = st.mods.clone();
     let local_path = q.local_path.clone().filter(|s| !s.trim().is_empty());
     let fname = q.filename.clone().unwrap_or_else(|| "mod.jar".to_string());
@@ -1908,13 +1921,13 @@ pub(super) async fn api_set_mc_version(
         .map(normalize_mod_loader);
 
     let wf = st.workflows.get_or_create(wid, None);
-    let (converted, subs, dirty, info, displays) = {
+    let (converted, subs, dirty, warnings, info, displays) = {
         let mut w = wf.world.write();
         if let Some(ref ld) = loader_opt {
             w.mod_loader = ld.clone();
         }
-        let (c, s, d) = w.set_mc_version(ver, convert_existing);
-        (c, s, d, w.info(), w.display_entities.clone())
+        let (c, s, d, wr) = w.set_mc_version(ver, convert_existing);
+        (c, s, d, wr, w.info(), w.display_entities.clone())
     };
     let act = if converted > 0 {
         format!(
@@ -1945,9 +1958,11 @@ pub(super) async fn api_set_mc_version(
         "world_id": wf.id,
         "mc_version": ver.as_str(),
         "data_version": ver.data_version(),
+        "litematic_version": ver.default_litematic_version(),
         "mod_loader": info.mod_loader,
         "converted_blocks": converted,
         "substitutions": subs,
+        "warnings": warnings,
         "world": info,
     }))
     .into_response()

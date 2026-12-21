@@ -1,5 +1,13 @@
 use super::*;
 
+/// Result of `World::set_mc_version`: `(converted_blocks, substitutions, dirty_chunks, warnings)`.
+pub type McVersionChange = (
+    usize,
+    BTreeMap<String, String>,
+    HashSet<(i32, i32)>,
+    Vec<String>,
+);
+
 impl World {
     fn diff_chunk_voxels(cur: Option<&ChunkCol>, restored: Option<&ChunkCol>) -> usize {
         match (cur, restored) {
@@ -718,22 +726,49 @@ impl World {
         out
     }
 
-    /// Switch this world's target Minecraft version (`1.20.1` | `1.21.1` | `1.21.11`, default `1.21.11`),
-    /// optionally converting all existing incompatible vanilla blocks & biomes to the closest authentic substitutes!
+    /// Switch this world's target Minecraft version (`1.12.2` | `1.17.1` | `1.18.1` | `1.19.4` | `1.20.1` |
+    /// `1.21.1` | `1.21.11` | `26.3`, default `1.21.11`), optionally converting all existing incompatible
+    /// vanilla blocks & biomes to the closest authentic substitutes!
+    ///
+    /// Returns `(converted_blocks, substitutions, dirty_chunks, warnings)`. `warnings` lists blocks that
+    /// were replaced by `air` because the target has no equivalent, and blocks outside the target's build
+    /// height (`McVersion::y_range`). Out-of-range blocks are kept untouched (never cropped or deleted).
     pub fn set_mc_version(
         &mut self,
         ver: crate::mc_version::McVersion,
         convert_existing: bool,
-    ) -> (usize, BTreeMap<String, String>, HashSet<(i32, i32)>) {
+    ) -> McVersionChange {
         self.mc_version = ver;
         self.palette.target_version = ver;
         let mut substitutions: BTreeMap<String, String> = BTreeMap::new();
         let mut converted_blocks = 0usize;
         let mut dirty: HashSet<(i32, i32)> = HashSet::new();
+        let mut warnings: Vec<String> = Vec::new();
+
+        // Blocks outside the target's build height: reported, never removed.
+        let (ymin, ymax) = ver.y_range();
+        let mut out_of_range = 0usize;
+        for col in self.chunks.values() {
+            for (&sy, sec) in &col.sections {
+                if sec.non_air > 0 && (sy * 16 + 15 < ymin || sy * 16 > ymax) {
+                    out_of_range += sec.non_air as usize;
+                }
+            }
+        }
+        if out_of_range > 0 {
+            warnings.push(format!(
+                "{} blocks lie outside MC {} build height (y {}..{}); they were kept in the world but a \
+                 server of that version cannot hold them (they will be cut off or lost on paste)",
+                out_of_range,
+                ver.as_str(),
+                ymin,
+                ymax
+            ));
+        }
 
         if !convert_existing {
             self.revision = self.revision.wrapping_add(1);
-            return (0, substitutions, dirty);
+            return (0, substitutions, dirty, warnings);
         }
 
         // Adapt biome palette entries (e.g. pale_garden -> dark_forest for 1.20.1 / 1.21.1)
@@ -751,6 +786,8 @@ impl World {
         // Build palette ID remap for any vanilla blocks that do not exist in `ver`!
         let old_len = self.palette.id_to_vis.len();
         let mut id_remap: HashMap<u16, u16> = HashMap::new();
+        let mut air_names: HashMap<u16, String> = HashMap::new();
+        let mut to_air: BTreeMap<String, usize> = BTreeMap::new();
         let old_specs: Vec<(u16, String)> = (1..old_len)
             .map(|i| (i as u16, self.palette.id_to_vis[i].full_spec.clone()))
             .collect();
@@ -761,6 +798,9 @@ impl World {
                 id_remap.insert(old_id, new_id);
                 let old_base = old_spec.split('[').next().unwrap_or(&old_spec).to_string();
                 let new_base = new_spec.split('[').next().unwrap_or(&new_spec).to_string();
+                if new_base == "minecraft:air" {
+                    air_names.insert(old_id, old_base.clone());
+                }
                 substitutions.entry(old_base).or_insert(new_base);
             }
         }
@@ -768,18 +808,30 @@ impl World {
         if !id_remap.is_empty() {
             for (&(cx, cz), col) in &mut self.chunks {
                 let mut col_changed = false;
+                let mut col_removed = 0usize;
                 for sec in col.sections.values_mut() {
                     if sec.non_air == 0 {
                         continue;
                     }
+                    let mut sec_removed = 0u16;
                     for slot in sec.blocks.iter_mut() {
                         if let Some(&nid) = id_remap.get(slot) {
+                            if nid == 0 {
+                                sec_removed += 1;
+                                if let Some(old) = air_names.get(slot) {
+                                    *to_air.entry(old.clone()).or_insert(0) += 1;
+                                }
+                            }
                             *slot = nid;
                             converted_blocks += 1;
                             col_changed = true;
                         }
                     }
+                    // blocks replaced by air must leave the occupancy counters
+                    sec.non_air -= sec_removed;
+                    col_removed += sec_removed as usize;
                 }
+                col.non_air -= col_removed;
                 if col_changed {
                     dirty.insert((cx, cz));
                 }
@@ -805,8 +857,28 @@ impl World {
             }
         }
 
+        if !to_air.is_empty() {
+            let total: usize = to_air.values().sum();
+            let mut top: Vec<(&String, &usize)> = to_air.iter().collect();
+            top.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+            let list = top
+                .iter()
+                .take(12)
+                .map(|(n, c)| format!("{} x{}", n.trim_start_matches("minecraft:"), c))
+                .collect::<Vec<_>>()
+                .join(", ");
+            warnings.push(format!(
+                "{} blocks ({} kinds) have no equivalent in MC {} and were replaced by air: {}{}",
+                total,
+                to_air.len(),
+                ver.as_str(),
+                list,
+                if to_air.len() > 12 { ", ..." } else { "" }
+            ));
+        }
+
         self.revision = self.revision.wrapping_add(1);
-        (converted_blocks, substitutions, dirty)
+        (converted_blocks, substitutions, dirty, warnings)
     }
 
     pub fn info(&self) -> WorldInfo {
@@ -856,6 +928,7 @@ impl World {
         WorldInfo {
             name: self.name.clone(),
             mc_version: self.mc_version.as_str().to_string(),
+            litematic_version: self.mc_version.default_litematic_version(),
             mod_loader: self.mod_loader.clone(),
             min_y_limit: self.min_y_limit,
             max_y_limit: self.max_y_limit,

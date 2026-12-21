@@ -4,6 +4,15 @@ All notable releases of **Ouranix** are summarized here.
 
 > **Release channel note**: Unstable pre-release archives (`vX.Y.Z-test.N`) are pruned periodically from GitHub Releases to avoid accidental downloads, while stable milestones and version history remain recorded in this file and in git tags.
 
+## Unreleased
+
+- **Legacy & intermediate Minecraft targets: 1.12.2, 1.17.1, 1.18.1, 1.19.4 (`crates/ouranix-core/src/mc_version.rs`, `src/export_mca/`, `src/import_world/legacy.rs`, `web/`)**:
+  - `McVersion` gains `V1_12_2` / `V1_17_1` / `V1_18_1` / `V1_19_4` (DataVersion 1343 / 2730 / 2865 / 3337, pack_format 3 / 7 / 8 / 12, Litematica v4 / v5 / v6 / v6) plus `is_flattened()`, `y_range()` and `export_refusal()`. `substitute_vanilla_block` now applies every table newer than the target in order (new `sub_post_1194`, `sub_post_1181`, `sub_post_1122`), so earlier downgrades such as `heavy_core -> blackstone` are re-mapped to blocks that exist in the target; biome renames (`adapt_biome`) cover 1.17-1.20.
+  - `1.12.2` exports only the legacy `.schematic`: `modern_block_to_legacy` is now derived from the importer (`legacy_block_to_modern`), covers every id:meta it can read, writes air (never stone) for blocks with no 1.12.2 equivalent, and reports `unmapped_blocks` + `warnings`. `.litematic`, `.schem`, `.mca`, datapack and mod import are refused with a clear error.
+  - `1.17.1` / `1.18.1` / `1.19.4` write `.litematic` (v5 / v6) and `.schem` v3 with the right DataVersion, pre-1.20 sign `Text1..4`, painting `Motive` and no display entities (< 1.19.4); `.mca` export and in-place patching are refused (chunk/level schema not verified).
+  - `set_mc_version` returns `warnings` (blocks replaced by air, blocks outside the target build height; never cropped). Studio selector and datapack selector list the new targets; the Litematica schema label comes from the server.
+  - Textures are unchanged: the existing atlas is reused through the mapped block names.
+
 ## v1.8.8 (2026-12-16)
 
 - **Exact Mojang `uvlock: true` & Non-Overlapping Walls (`src/mod_models/bake.rs`, `src/palette/vanilla_models_extra.rs`, `src/palette/mod.rs`)**:

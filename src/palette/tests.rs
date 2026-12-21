@@ -2271,3 +2271,102 @@ fn test_chest_double_left_right_bed_uv_and_mc263_syntax() {
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn every_registry_block_downgrades_to_a_block_that_exists_in_the_target() {
+    use crate::mc_version::McVersion;
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let pal = Palette::load(&assets);
+    let mut names: Vec<&String> = pal.valid_blocks.iter().collect();
+    names.sort();
+    let mut to_air_1122: Vec<&str> = Vec::new();
+    for ver in [
+        McVersion::V1_12_2,
+        McVersion::V1_17_1,
+        McVersion::V1_18_1,
+        McVersion::V1_19_4,
+        McVersion::V1_20_1,
+        McVersion::V1_21_1,
+        McVersion::V1_21_11,
+        McVersion::V26_3,
+    ] {
+        for n in &names {
+            let r = ver.substitute_vanilla_block(n).unwrap_or(n);
+            // fixed point: the substitute must itself exist in the target
+            assert_eq!(
+                ver.substitute_vanilla_block(r),
+                None,
+                "{} -> {} is still absent from MC {}",
+                n,
+                r,
+                ver.as_str()
+            );
+            if ver == McVersion::V1_12_2 {
+                assert!(
+                    McVersion::is_1122_vanilla_block(r) || r == "air",
+                    "{} -> {}",
+                    n,
+                    r
+                );
+                if r == "air" && n.as_str() != "air" {
+                    to_air_1122.push(n);
+                }
+            } else if !matches!(n.as_str(), "air" | "cave_air" | "void_air") {
+                assert_ne!(r, "air", "{} must not vanish on MC {}", n, ver.as_str());
+            }
+            // validity oracle agrees with the substitution tables
+            if ver != McVersion::V1_12_2 && ver.substitute_vanilla_block(n).is_none() {
+                assert!(
+                    ver.is_valid_vanilla_block(n, &pal.valid_blocks),
+                    "{} {}",
+                    n,
+                    ver.as_str()
+                );
+            }
+        }
+    }
+    eprintln!(
+        "1.12.2: {} of {} registry blocks have no equivalent (-> air): {}",
+        to_air_1122.len(),
+        names.len(),
+        to_air_1122.join(" ")
+    );
+    // Air substitutions are the exception, not the rule: stairs, slabs, walls, woods, ores and the
+    // other everyday building blocks must all find a stand-in.
+    assert!(
+        to_air_1122.len() * 4 < names.len(),
+        "too many air fallbacks: {:?}",
+        to_air_1122
+    );
+    for must_map in [
+        "deepslate_tile_stairs",
+        "oak_hanging_sign",
+        "cherry_trapdoor",
+        "stripped_acacia_wood",
+    ] {
+        assert!(!to_air_1122.contains(&must_map), "{}", must_map);
+    }
+}
+
+#[test]
+fn normalize_spec_for_1122_warns_when_a_block_becomes_air() {
+    use crate::mc_version::McVersion;
+    let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let pal = Palette::load(&assets);
+    let (spec, base, warns) =
+        pal.normalize_spec_for_with_warnings("minecraft:bell[facing=north]", McVersion::V1_12_2);
+    assert_eq!((spec.as_str(), base.as_str()), ("minecraft:air", "air"));
+    assert!(
+        warns
+            .iter()
+            .any(|w| w.contains("no equivalent in MC 1.12.2")),
+        "{:?}",
+        warns
+    );
+    let (spec, _, warns) = pal.normalize_spec_for_with_warnings(
+        "minecraft:deepslate_tile_stairs[facing=east,half=top]",
+        McVersion::V1_12_2,
+    );
+    assert_eq!(spec, "minecraft:stone_brick_stairs[facing=east,half=top]");
+    assert!(warns.is_empty(), "{:?}", warns);
+}

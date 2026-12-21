@@ -415,6 +415,9 @@ pub fn export_build_datapack(
         sound_fx,
         bounds,
     } = *opts;
+    if let Some(msg) = mc_version.export_refusal("datapack") {
+        return Err(msg);
+    }
     let t0 = Instant::now();
     fs::create_dir_all(exports_dir).map_err(|e| format!("创建导出目录失败: {}", e))?;
 

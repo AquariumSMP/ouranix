@@ -97,6 +97,8 @@ pub struct RenderSettings {
     pub vanilla: bool,
     /// When true, render with alpha=0 transparent background (cutout PNG with straight un-premultiplied RGBA, skipping sky & distant sky-fog blend).
     pub transparent_bg: bool,
+    /// Dimension / custom sky (None = legacy overworld sky, byte-identical output). GPU renderer only.
+    pub sky: Option<crate::sky_presets::SkyPreset>,
 }
 
 impl Default for RenderSettings {
@@ -125,6 +127,7 @@ impl RenderSettings {
             weather_intensity: 1.0,
             vanilla: false,
             transparent_bg: false,
+            sky: None,
         }
     }
 
@@ -147,6 +150,7 @@ impl RenderSettings {
             weather_intensity: 0.0,
             vanilla: true,
             transparent_bg: false,
+            sky: None,
         }
     }
 
@@ -169,6 +173,7 @@ impl RenderSettings {
             weather_intensity: 1.0,
             vanilla: false,
             transparent_bg: false,
+            sky: None,
         }
     }
 }
@@ -193,6 +198,14 @@ struct RaycastUniforms {
     tile_cfg: [u32; 4], // [y_offset, tile_h, full_w, full_h]
     lights_pos: [[f32; 4]; MAX_GPU_LIGHTS], // xyz + radius
     lights_col: [[f32; 4]; MAX_GPU_LIGHTS], // rgb + intensity
+    // Sky preset (all zero = disabled): zenith+enabled(1, 2=moon), horizon+stars, ground+clouds,
+    // fog rgb+density, sun rgb+size, ambient rgb+light_scale.
+    sky0: [f32; 4],
+    sky1: [f32; 4],
+    sky2: [f32; 4],
+    sky3: [f32; 4],
+    sky4: [f32; 4],
+    sky5: [f32; 4],
 }
 
 #[repr(C)]
@@ -1241,7 +1254,11 @@ pub fn gpu_render_camera_rgba_ex(
     let h = height.clamp(120, 2160);
     let max_dist = max_dist.clamp(64.0, 16000.0);
 
-    let time_mode: i32 = if settings.continuous_sky {
+    let sky = settings.sky.as_ref();
+    // A sky preset replaces the day/night palettes in the shader; mode 3 only picks the strong point-light boost.
+    let time_mode: i32 = if sky.is_some() {
+        3
+    } else if settings.continuous_sky {
         4
     } else {
         match time_of_day.to_lowercase().as_str() {
@@ -1251,11 +1268,15 @@ pub fn gpu_render_camera_rgba_ex(
             _ => 0,
         }
     };
-    let ambient_scale: f32 = match time_mode {
-        1 => 0.88,
-        2 => 0.62,
-        3 => 0.42,
-        _ => 1.00,
+    let ambient_scale: f32 = if let Some(p) = sky {
+        p.light_scale
+    } else {
+        match time_mode {
+            1 => 0.88,
+            2 => 0.62,
+            3 => 0.42,
+            _ => 1.00,
+        }
     };
 
     let fx = look_at[0] - cam[0];
@@ -1283,6 +1304,7 @@ pub fn gpu_render_camera_rgba_ex(
     let sun_raw = settings
         .sun_dir_override
         .unwrap_or_else(|| match time_mode {
+            _ if sky.is_some_and(|p| !p.sun.enabled) => [0.0f32, 1.0, 0.0],
             1 => [0.78f32, 0.28, 0.56],
             2 | 3 => [-0.45f32, 0.58, -0.68],
             _ => [0.64f32, 0.58, 0.50],
@@ -1291,6 +1313,18 @@ pub fn gpu_render_camera_rgba_ex(
         .sqrt()
         .max(1e-5);
     let sun = [sun_raw[0] / sl, sun_raw[1] / sl, sun_raw[2] / sl];
+
+    let sky_u: [[f32; 4]; 6] = sky.map_or([[0.0; 4]; 6], |p| {
+        let (z, hz, g, f, sc, a) = (p.zenith, p.horizon, p.ground, p.fog.color, p.sun.color, p.ambient);
+        [
+            [z[0], z[1], z[2], if p.moon.enabled { 2.0 } else { 1.0 }],
+            [hz[0], hz[1], hz[2], p.stars],
+            [g[0], g[1], g[2], p.clouds],
+            [f[0], f[1], f[2], p.fog.density],
+            [sc[0], sc[1], sc[2], if p.sun.enabled { p.sun.size.max(0.005) } else { 0.0 }],
+            [a[0], a[1], a[2], p.light_scale],
+        ]
+    });
 
     let aspect = w as f32 / h as f32;
     let (half_h, half_w) = if fov_deg < 0.0 {
@@ -1460,6 +1494,12 @@ pub fn gpu_render_camera_rgba_ex(
                 tile_cfg: [tx0, ty0, tw, th],
                 lights_pos,
                 lights_col,
+                sky0: sky_u[0],
+                sky1: sky_u[1],
+                sky2: sky_u[2],
+                sky3: sky_u[3],
+                sky4: sky_u[4],
+                sky5: sky_u[5],
             };
             let uniform_buf = eng
                 .device
@@ -2130,6 +2170,14 @@ const EROSION_WGSL: &str = include_str!("shaders/erosion.wgsl");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raycast_uniforms_size_is_vec4_aligned() {
+        assert_eq!(std::mem::size_of::<RaycastUniforms>() % 16, 0);
+        assert!(RenderSettings::standard().sky.is_none());
+        assert!(RenderSettings::vanilla().sky.is_none());
+        assert!(RenderSettings::cinematic().sky.is_none());
+    }
 
     #[test]
     fn test_encode_shape_8bit_packing_no_collision() {
