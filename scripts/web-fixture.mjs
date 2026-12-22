@@ -21,6 +21,7 @@ const replies = {
   '/api/studio/capabilities': { ok: true, capabilities: { gpu_enabled: false, ffmpeg_available: false } },
   '/api/parts': { ok: true, parts: [] },
   '/api/snapshots': { ok: true, snapshots: [] },
+  '/api/sky_presets': { ok: true, presets: [] },
 };
 
 export async function startFixture() {

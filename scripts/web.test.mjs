@@ -225,3 +225,54 @@ test('?lang=zh and ?lang=en are unchanged by the Spanish dictionary', async t =>
   assert.notEqual(await en.locator('#btnManual').getAttribute('aria-label'), '使用手册');
   assert.ok(!/[\u3400-\u9fff]/.test(await en.locator('#btnManual').getAttribute('aria-label')));
 });
+
+test('free-fly: E and Space rise, Q descends, Shift is turbo, blur releases held keys', async t => {
+  const page = await fixture.open(t);
+  await page.evaluate(async () => {
+    const { Object3D } = await import('three');
+    const lookAt = Object3D.prototype.lookAt;
+    Object3D.prototype.lookAt = function (...args) {
+      if (this.isPerspectiveCamera) window.testCamera = this;
+      return lookAt.apply(this, args);
+    };
+  });
+  await page.waitForFunction(() => window.testCamera);
+  const pos = () => page.evaluate(() => window.testCamera.position.toArray());
+  // Frame time is capped at 50 ms, so slow software rendering moves less per second: compare rates per frame.
+  const fly = frames => page.evaluate(n => new Promise(done => {
+    const from = window.testCamera.position.clone();
+    const tick = () => (n-- > 0 ? requestAnimationFrame(tick) : done([window.testCamera.position.y - from.y, window.testCamera.position.distanceTo(from)]));
+    tick();
+  }), frames);
+  const still = async why => { const before = await pos(); await fly(4); assert.deepEqual(await pos(), before, why); };
+
+  for (const [key, sign] of [['Space', 1], ['KeyE', 1], ['KeyQ', -1]]) {
+    await page.keyboard.down(key);
+    const [dy] = await fly(6);
+    await page.keyboard.up(key);
+    assert.ok(dy * sign > 0, `${key} moved ${dy}`);
+  }
+  await still('released keys must stop the camera');
+
+  await page.keyboard.down('ShiftLeft');
+  await still('Shift alone must not move the camera');
+  await page.keyboard.up('ShiftLeft');
+
+  await page.keyboard.down('KeyQ');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await still('blur must release Q');
+  await page.keyboard.up('KeyQ');
+
+  const speed = () => page.evaluate(() => new Promise(done => {
+    const from = window.testCamera.position.clone(); const t0 = performance.now(); let n = 0;
+    const tick = () => (++n < 12 ? requestAnimationFrame(tick) : done(window.testCamera.position.distanceTo(from) / (performance.now() - t0)));
+    requestAnimationFrame(tick);
+  }));
+  await page.keyboard.down('KeyW');
+  const walk = await speed();
+  await page.keyboard.down('ShiftLeft');
+  const turbo = await speed();
+  await page.keyboard.up('ShiftLeft');
+  await page.keyboard.up('KeyW');
+  assert.ok(turbo > walk * 2, `Shift turbo: ${walk} -> ${turbo}`);
+});

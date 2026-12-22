@@ -5366,6 +5366,8 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
+// keyup never arrives if focus leaves mid-press; without this the camera keeps flying
+window.addEventListener('blur', () => keys.clear());
 
 const fwd = new THREE.Vector3();
 const right = new THREE.Vector3();
