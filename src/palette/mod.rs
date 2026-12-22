@@ -887,7 +887,9 @@ impl Palette {
         let block_key = full.split('[').next().unwrap_or(&full);
         let is_waterlogged = base != "water"
             && base != "lava"
-            && matches!(extract_prop(&full, "waterlogged"), Some("true"));
+            && (matches!(extract_prop(&full, "waterlogged"), Some("true"))
+                // these never carry the property: Minecraft always fills them with water
+                || matches!(base.as_str(), "seagrass" | "tall_seagrass" | "kelp" | "kelp_plant"));
         let vis = if !block_key.starts_with("minecraft:") {
             if let Some(mb) = self.mod_blocks.get(block_key) {
                 let shape = Self::classify_mod_shape(&mb.shape_hint, &base, &full);

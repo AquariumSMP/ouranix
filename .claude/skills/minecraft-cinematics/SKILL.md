@@ -9,6 +9,8 @@ description: Use when the user wants a video of a Minecraft build (.litematic) -
 
 Estilo: noche con cielo de humo cálido, imagen 2.35:1 en 1920x1080 a 30 fps, un rótulo por parte con letra de Minecraft, música a -14 LUFS con los cortes en sus acentos.
 
+Agua: transparente, con el fondo a la vista, reflejo según el ángulo y más oscura cuanto más honda. Viene activada, no hay que poner nada en `LOOK`. El color y la claridad se ajustan en `cross_water` y el reflejo en `water_surface`, en `src/gpu/shaders/raycast.wgsl` (después, `cargo build --release`). Con `"water_reflections": False` en `LOOK` vuelve el agua plana.
+
 **Ejemplo completo:** [examples/horno_aq.py](examples/horno_aq.py) (construcción de 68 s, construcción + final de 52 s, cinemática de 30 s). Léelo antes de escribir el tuyo.
 
 ## Pasos
@@ -78,4 +80,5 @@ EDITS = {"construccion": {"music": ("pista.mp3", 15.8), "cuts": [("01_base", Non
 | La cámara atraviesa la obra | con 3 cámaras la curva pasa por la del medio: aléjala |
 | Muy oscuro | sube `gamma` en `GRADE`, no `exposure`: esa quema las luces |
 | Rótulo con un número | cuéntalo en la obra (`b.isin("furnace").sum()`), y solo en esa parte |
+| Árboles sin hojas | cuenta las hojas (`b.isin("oak_leaves", ...)`): si el archivo no las trae, avisa al usuario antes del render completo |
 | `edit` dice que falta clip | la toma dura menos que el corte: alarga la toma y vuelve a renderizarla |

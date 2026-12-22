@@ -1477,6 +1477,25 @@ fn water_wave_normal(p: vec3<f32>, time_s: f32) -> vec3<f32> {
     return normalize(vec3<f32>(-dhx, 1.0, -dhz));
 }
 
+/// Clear-water surface seen from air: rgb = reflection + sun glint, a = Fresnel share. The rest of the ray goes on to the bed.
+fn water_surface(hp: vec3<f32>, nrm: vec3<f32>, rd: vec3<f32>, sun: vec3<f32>, rig: SkyLightRig, mode: i32) -> vec4<f32> {
+    let wave_n = water_wave_normal(hp, U.studio0.z);
+    let wn = normalize(vec3<f32>(nrm.x + wave_n.x, nrm.y * 0.65 + wave_n.y * 0.35, nrm.z + wave_n.z));
+    let fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(-rd, wn), 0.02, 1.0), 5.0);
+    let refl_c = trace_reflection_ray(hp + vec3<f32>(0.0, 0.05, 0.0), reflect(rd, wn), sun, rig, mode);
+    let sv = trace_shadow_trans(hp + vec3<f32>(0.0, 0.08, 0.0), sun, 110.0);
+    let spec = pow(max(dot(wn, normalize(sun - rd)), 0.0), 220.0) * sv * rig.sun_col * rig.sun_strength;
+    return vec4<f32>(refl_c + spec, fresnel);
+}
+
+/// Beer-Lambert absorption (red fades first) and in-scattered light over `d` blocks of water.
+fn cross_water(acc_rgb: ptr<function, vec3<f32>>, tint: ptr<function, vec3<f32>>, rem: f32, d: f32, rig: SkyLightRig) {
+    let t = exp(-vec3<f32>(0.42, 0.15, 0.12) * max(d, 0.0));
+    let light = (rig.horizon + rig.zenith) * (0.5 * rig.sky_ambient) + rig.sun_col * (0.22 * rig.sun_strength);
+    *acc_rgb = *acc_rgb + vec3<f32>(0.02, 0.13, 0.16) * light * (vec3<f32>(1.0) - t) * *tint * rem;
+    *tint = *tint * t;
+}
+
 /// Unpack palette RGB (0x00RRGGBB) into linear HDR vec3<f32>
 fn palette_rgb_lin(packed: u32) -> vec3<f32> {
     let s = vec3<f32>(
@@ -1842,6 +1861,8 @@ fn trace_cinematic_sample(
     var first_hit_d = t_ex;
     var got_first = false;
     var in_water_ray = false;
+    var water_t = -1.0; // where the current stretch of water starts, -1 outside water
+    var water_tint = vec3<f32>(1.0);
     let gi_str = U.studio1.x;
     let sun_soft = U.studio1.z;
     let water_refl_on = U.studio1.w > 0.5;
@@ -1854,6 +1875,10 @@ fn trace_cinematic_sample(
         let pool = lookup_section(cx, sy, cz);
 
         if (pool == 0xFFFFFFFFu) {
+            if (water_t >= 0.0) {
+                cross_water(&acc_rgb, &water_tint, 1.0 - acc_a, cur_t - water_t, rig);
+                water_t = -1.0;
+            }
             let tx16 = next_cell16_t(o.x, rd.x, cx);
             let ty16 = next_cell16_t(o.y, rd.y, sy);
             let tz16 = next_cell16_t(o.z, rd.z, cz);
@@ -1879,6 +1904,10 @@ fn trace_cinematic_sample(
 
         let next_t = min(tmx, min(tmy, tmz));
         let id = select(0u, read_block_in_sec(pool, mod16(ix), mod16(iy), mod16(iz)), iy <= i32(U.bmax.w));
+        if (water_t >= 0.0 && !is_same_fluid_id(id, false)) {
+            cross_water(&acc_rgb, &water_tint, 1.0 - acc_a, cur_t - water_t, rig);
+            water_t = -1.0;
+        }
         if (id != 0u) {
             let vis = palette[id];
             let is_trans = (vis.flags & 1u) != 0u;
@@ -2008,19 +2037,9 @@ fn trace_cinematic_sample(
                         var w_alpha = 0.56;
                         if (water_refl_on && wh_hit.axis == 1u && wh_hit.sgn > 0.0) {
                             in_water_ray = true;
-                            let wave_n = water_wave_normal(hp_w, U.studio0.z);
-                            let wn = normalize(vec3<f32>(w_nrm.x + wave_n.x, w_nrm.y * 0.65 + wave_n.y * 0.35, w_nrm.z + wave_n.z));
-                            let ndotv = max(dot(-rd, wn), 0.02);
-                            let fresnel = clamp(0.08 + 0.88 * pow(1.0 - ndotv, 4.2), 0.08, 0.94);
-                            let rdir = reflect(rd, wn);
-                            let refl_c = trace_reflection_ray(hp_w + vec3<f32>(0.0, 0.05, 0.0), rdir, sun, rig, mode);
-                            let sv = trace_shadow_trans(hp_w + vec3<f32>(0.0, 0.08, 0.0), sun, 110.0);
-                            let hvec = normalize(sun - rd);
-                            let spec = pow(max(dot(wn, hvec), 0.0), 130.0) * sv * rig.sun_col * (rig.sun_strength * 2.4);
-                            let deep_tint = vec3<f32>(0.02, 0.22, 0.34) * (0.45 + 0.65 * rig.sky_ambient);
-                            let pt_w = gather_point_lights_cinematic(hp_w, wn, rig) * 0.50;
-                            w_lit_lin = mix(deep_tint + pt_w, refl_c, clamp(fresnel * 1.22, 0.26, 0.92)) + spec;
-                            w_alpha = clamp(0.52 + fresnel * 0.42, 0.52, 0.94);
+                            let ws = water_surface(hp_w, w_nrm, rd, sun, rig, mode);
+                            w_lit_lin = ws.rgb;
+                            w_alpha = ws.a;
                         } else {
                             in_water_ray = true;
                             let ndl_w = max(dot(w_nrm, sun), 0.0);
@@ -2034,8 +2053,9 @@ fn trace_cinematic_sample(
                         }
                         w_col = extra_fog_mix(w_col, fog_col, total_dw);
                         let rem_w = 1.0 - acc_a;
-                        acc_rgb = acc_rgb + w_col * w_alpha * rem_w;
+                        acc_rgb = acc_rgb + w_col * water_tint * w_alpha * rem_w;
                         acc_a = acc_a + w_alpha * rem_w;
+                        if (water_refl_on && water_t < 0.0) { water_t = wh_hit.t; }
                     }
                 }
 
@@ -2054,6 +2074,10 @@ fn trace_cinematic_sample(
                     }
 
                     if (alpha > 0.01) {
+                        if (water_t >= 0.0 && !is_water) {
+                            cross_water(&acc_rgb, &water_tint, 1.0 - acc_a, hit_t - water_t, rig);
+                            water_t = hit_t;
+                        }
                         let total_d = start_t + hit_t;
                         if (!got_first) {
                             first_hit_d = total_d;
@@ -2065,19 +2089,9 @@ fn trace_cinematic_sample(
 
                         if (is_water && water_refl_on && hit_axis == 1u && hit_sgn > 0.0) {
                             in_water_ray = true;
-                            let wave_n = water_wave_normal(hp, U.studio0.z);
-                            let wn = normalize(vec3<f32>(nrm.x + wave_n.x, nrm.y * 0.65 + wave_n.y * 0.35, nrm.z + wave_n.z));
-                            let ndotv = max(dot(-rd, wn), 0.02);
-                            let fresnel = clamp(0.08 + 0.88 * pow(1.0 - ndotv, 4.2), 0.08, 0.94);
-                            let rdir = reflect(rd, wn);
-                            let refl_c = trace_reflection_ray(hp + vec3<f32>(0.0, 0.05, 0.0), rdir, sun, rig, mode);
-                            let sv = trace_shadow_trans(hp + vec3<f32>(0.0, 0.08, 0.0), sun, 110.0);
-                            let hvec = normalize(sun - rd);
-                            let spec = pow(max(dot(wn, hvec), 0.0), 130.0) * sv * rig.sun_col * (rig.sun_strength * 2.4);
-                            let deep_tint = vec3<f32>(0.02, 0.22, 0.34) * (0.45 + 0.65 * rig.sky_ambient);
-                            let pt_w = gather_point_lights_cinematic(hp, wn, rig) * 0.50;
-                            lit_lin = mix(deep_tint + pt_w, refl_c, clamp(fresnel * 1.22, 0.26, 0.92)) + spec;
-                            alpha = clamp(0.52 + fresnel * 0.42, 0.52, 0.94);
+                            let ws = water_surface(hp, nrm, rd, sun, rig, mode);
+                            lit_lin = ws.rgb;
+                            alpha = ws.a;
                         } else if (!is_emissive) {
                             let ndl = max(dot(nrm, sun), 0.0);
                             var sun_vis = 0.0;
@@ -2130,7 +2144,7 @@ fn trace_cinematic_sample(
                             } else {
                                 lit_lin = surf_base * (sun_direct + (gi + hemi_floor) * ao + pt_rgb);
                             }
-                            if (in_water_ray) {
+                            if (in_water_ray && !water_refl_on) {
                                 // Beer-Lambert crystal turquoise underwater light absorption!
                                 lit_lin = lit_lin * vec3<f32>(0.34, 0.74, 0.88);
                             }
@@ -2143,8 +2157,9 @@ fn trace_cinematic_sample(
                         }
                         col = extra_fog_mix(col, fog_col, total_d);
                         let rem = 1.0 - acc_a;
-                        acc_rgb = acc_rgb + col * alpha * rem;
+                        acc_rgb = acc_rgb + col * water_tint * alpha * rem;
                         acc_a = acc_a + alpha * rem;
+                        if (is_water && water_refl_on && water_t < 0.0) { water_t = hit_t; }
                     }
                 }
                 if (!did_hit || !is_trans || vis.custom_count == 0u || acc_a >= 0.99 || hit_t >= next_t - 1e-4) {
@@ -2166,7 +2181,8 @@ fn trace_cinematic_sample(
     }
 
     let rem = max(1.0 - acc_a, 0.0);
-    var prim_lin = acc_rgb + bg_sky * rem;
+    if (water_t >= 0.0) { cross_water(&acc_rgb, &water_tint, rem, cur_t - water_t, rig); }
+    var prim_lin = acc_rgb + bg_sky * water_tint * rem;
     // Apply Volumetric Fog & Tyndall God Rays!
     let vol = compute_volumetric_scatter(ray_o, rd, max(t_en, 0.5), first_hit_d, got_first, sun, rig, px, py, salt);
     prim_lin = prim_lin * vol.w + vol.xyz;

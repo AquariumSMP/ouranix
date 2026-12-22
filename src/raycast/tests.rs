@@ -498,7 +498,15 @@ fn test_try_render_camera_with_display_entity_overlay() {
 #[test]
 fn water_surface_has_no_gaps_between_cells() {
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let cam = CameraView::new([0.5, 69.0, 7.5], [0.5, 64.9, 0.5], 30.0, [160, 120], 64.0, "day", None);
+    let cam = CameraView::new(
+        [0.5, 69.0, 7.5],
+        [0.5, 64.9, 0.5],
+        30.0,
+        [160, 120],
+        64.0,
+        "day",
+        None,
+    );
     let render = |with_water: bool| {
         let mut world = World::new(&assets);
         let floor = world.palette.get_or_insert("minecraft:orange_concrete");
@@ -524,6 +532,31 @@ fn water_surface_has_no_gaps_between_cells() {
             .zip(wet.chunks_exact(4))
             .filter(|(d, w)| d.iter().zip(w.iter()).all(|(a, b)| a.abs_diff(*b) < 8))
             .count();
-        assert_eq!(bare, 0, "{name}: water does not cover {bare} of {} pixels", 160 * 120);
+        assert_eq!(
+            bare,
+            0,
+            "{name}: water does not cover {bare} of {} pixels",
+            160 * 120
+        );
     }
+}
+
+/// Seagrass and kelp have no `waterlogged` property: in Minecraft they always hold water.
+#[test]
+fn underwater_plants_hold_water_without_the_property() {
+    let mut world = World::new(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"));
+    for spec in [
+        "seagrass",
+        "tall_seagrass[half=lower]",
+        "kelp[age=3]",
+        "kelp_plant",
+    ] {
+        let id = world.palette.get_or_insert(spec);
+        assert!(
+            world.palette.vis(id).is_waterlogged,
+            "{spec} leaves a dry hole in the water"
+        );
+    }
+    let id = world.palette.get_or_insert("fern");
+    assert!(!world.palette.vis(id).is_waterlogged);
 }
