@@ -20,6 +20,7 @@ class Field:
         self.reg = np.zeros(self.n, np.uint8)
         self.u = np.zeros(self.n, np.float32)
         self.v = np.zeros(self.n, np.float32)
+        self.posts = []   # funciones (grid, field) que corren tras pintar y suavizar (agua, cara)
 
     def _sub(self, lo, hi):
         a = np.clip(np.floor(lo).astype(int) - self.lo, 0, self.n)
@@ -44,7 +45,7 @@ class Field:
         px, py, pz = x - c[0], y - c[1], z - c[2]
         k0 = np.sqrt((px / r[0]) ** 2 + (py / r[1]) ** 2 + (pz / r[2]) ** 2)
         k1 = np.sqrt((px / r[0] ** 2) ** 2 + (py / r[1] ** 2) ** 2 + (pz / r[2] ** 2) ** 2)
-        self._merge(sl, k0 * (k0 - 1) / np.maximum(k1, 1e-6), k, region, py / r[1], np.arctan2(px, pz))
+        self._merge(sl, k0 * (k0 - 1) / np.maximum(k1, 1e-6), k, region, py, np.arctan2(px, pz))   # u en bloques: escamas
 
     def capsule(self, a, b, ra, rb=None, k=3, region=0):
         """Capsula ahusada de a (radio ra) a b (radio rb): miembros, cuellos, colas, dedos."""
@@ -91,7 +92,8 @@ class Field:
                 continue
             x, y, z = np.ogrid[sub]
             px, py, pz = x + base[0] - a[0], y + base[1] - a[1], z + base[2] - a[2]
-            t = np.clip((px * ab[0] + py * ab[1] + pz * ab[2]) / max(ab @ ab, 1e-9), 0, 1)
+            tu = (px * ab[0] + py * ab[1] + pz * ab[2]) / max(ab @ ab, 1e-9)
+            t = np.clip(tu, 0, 1)
             qx, qy, qz = px - t * ab[0], py - t * ab[1], pz - t * ab[2]
             up_i, side_i, tan_i = nor[i], side[i], rig.unit(ab)
             h = qx * up_i[0] + qy * up_i[1] + qz * up_i[2]
@@ -99,9 +101,10 @@ class Field:
             lg = qx * tan_i[0] + qy * tan_i[1] + qz * tan_i[2]
             th = np.arctan2(w / sw, h / sh)
             rad = radii[i] + (radii[i + 1] - radii[i]) * t
-            su = s[i] + t * (s[i + 1] - s[i])
+            # en las tapas de los extremos u sigue creciendo (si no, una sola escama cubre toda la cupula)
+            su = s[i] + np.clip(tu, None if i == 0 else 0, None if i == len(pts) - 2 else 1) * (s[i + 1] - s[i])
             if fold:
-                grow = (su / s[-1]) ** 1.3
+                grow = np.clip(su / s[-1], 0, 1) ** 1.3
                 rad = rad * (1 + amp * grow * (np.cos(fold[1] * th + fold[2] * su) + 0.4 * np.cos(2.3 * fold[1] * th - 1)))
             dist = (np.sqrt((w / sw) ** 2 + (h / sh) ** 2 + lg ** 2) - rad) * min(sw, sh)
             win = dist < d[sub]
@@ -142,7 +145,7 @@ class Field:
                 v[sub] = np.where(win, uv[i][1], v[sub])
         self._merge(sl, d, k, region, u, v)
 
-    def leaf(self, a, b, width, normal, region=0, thick=0.8, camber=0.0, v=0.0):
+    def leaf(self, a, b, width, normal, region=0, thick=0.8, camber=0.0, v=0.0, urange=(0.0, 1.0), taper=True):
         """Pluma / placa: hoja plana de a (raiz) a b (punta), semiancho `width`, plano de normal `normal`.
         u guardada = 0..1 a lo largo; v guardada = v (indice) + posicion lateral/10."""
         a, b = np.asarray(a, float), np.asarray(b, float)
@@ -156,14 +159,14 @@ class Field:
         px, py, pz = x - a[0], y - a[1], z - a[2]
         along = px * tan[0] + py * tan[1] + pz * tan[2]
         t = np.clip(along / length, 0, 1)
-        w = width * np.interp(t, [0, 0.2, 0.7, 0.9, 1], [0.55, 0.95, 1.0, 0.75, 0.2])
+        w = width * (np.interp(t, [0, 0.2, 0.7, 0.9, 1], [0.55, 0.95, 1.0, 0.75, 0.2]) if taper else np.ones_like(t))
         side = px * lat[0] + py * lat[1] + pz * lat[2]
         dl = np.abs(side) - w
         dn = np.abs(px * nrm[0] + py * nrm[1] + pz * nrm[2] - camber * np.sin(np.pi * t)) - thick
         de = np.maximum(-along, along - length)
         inner = np.minimum(np.maximum(dl, np.maximum(dn, de)), 0)
         d = np.sqrt(np.maximum(dl, 0) ** 2 + np.maximum(dn, 0) ** 2 + np.maximum(de, 0) ** 2) + inner
-        self._merge(sl, d, 0, region, t, v + np.clip(side / np.maximum(w, 0.5), -1, 1) / 10)
+        self._merge(sl, d, 0, region, urange[0] + t * (urange[1] - urange[0]), v + np.clip(side / np.maximum(w, 0.5), -1, 1) / 10)
 
     def stamp(self, c, r, region):
         """Cambia la region dentro de una esfera (pupilas, narinas, marcas) sin cambiar la forma."""

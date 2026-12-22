@@ -10,7 +10,7 @@ import numpy as np
 
 import voxlib as vl
 
-SEE_THROUGH = ("_button", "air", "_wall", "chain", "lantern", "iron_bars", "lava", "glass")
+SEE_THROUGH = ("_button", "air", "_wall", "chain", "lantern", "iron_bars", "lava", "water", "glass")
 PALE_WORDS = ("white", "quartz", "bone", "calcite", "diorite", "light_gray", "yellow", "gold", "sand", "iron_block",
               "froglight", "snow", "ice")
 # tono equivalente cuando el bloque no tiene losa propia (terracotas, bloques de hongo, magma, ...)

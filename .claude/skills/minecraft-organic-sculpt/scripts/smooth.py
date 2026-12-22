@@ -61,6 +61,11 @@ def apply(grid, field):
         for ix, dx in enumerate((-0.25, 0.25)):
             for iz, dz in enumerate((-0.25, 0.25)):
                 bits[:, iy, ix, iz] = _sample(field.d, idx, (dx, dy, dz)) <= 0
+    return apply_bits(grid, idx, bits)
+
+
+def apply_bits(grid, idx, bits):
+    """idx = (x, y, z) de celdas de superficie; bits[n, y, x, z] = ocupacion a 2x de cada una."""
     fams = {i: family(vl.palette[i][0].removeprefix("minecraft:")) for i in np.unique(grid.blocks[idx])}
     n = 0
     for x, y, z, shape in zip(*idx, classify(bits)):

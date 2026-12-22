@@ -1,5 +1,6 @@
 """Genera por codigo una malla de prueba ORIGINAL (un 'totem': cabeza ovoide con cuernos conicos, aro de toro y base)
 en OBJ y STL binario, para probar voxelize_mesh.py sin assets de terceros.  Uso: python make_test_mesh.py DIR [--open]
+Ademas, con trimesh: totem a color en OBJ+MTL+PNG (textura), GLB (textura), GLTF y PLY (color por vertice) y 3MF/OFF.
 --open escribe tambien una variante NO estanca (cilindro sin tapas) para probar el aviso de fuga."""
 import struct
 import sys
@@ -109,6 +110,43 @@ def write_stl(path, V, F):
             fh.write(struct.pack("<12fH", *n, *V[a], *V[b], *V[c], 0))
 
 
+# color por parte de totem(): peana, cuerpo, aro, cabeza, cuernos, ojos
+PART_RGB = ((96, 60, 32), (21, 119, 136), (241, 175, 21), (73, 91, 36), (229, 226, 208), (142, 33, 33))
+PART_OF = (0, 1, 2, 3, 4, 4, 5, 5)
+
+
+def colored(out):
+    """Escribe el totem a color en todos los formatos admitidos."""
+    import trimesh
+    from PIL import Image
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    parts = [cylinder((0, 0, 0), 9, 6), ellipsoid((0, 20, 0), (9, 14, 8)), torus((0, 20, 0), 16, 2.2),
+             ellipsoid((0, 36, 0), (7, 8, 7)), cone((-5, 40, 0), (-13, 58, 3), 3), cone((5, 40, 0), (13, 58, 3), 3),
+             ellipsoid((-3, 38, 6), (1.8, 1.5, 1.5), 16), ellipsoid((3, 38, 6), (1.8, 1.5, 1.5), 16)]
+    V, F = merge(parts)
+    part = np.concatenate([np.full(len(v), PART_OF[i]) for i, (v, _) in enumerate(parts)])
+    n = len(PART_RGB)
+    uv = np.stack([(part + 0.5) / n, np.full(len(V), 0.5)], 1)
+    png = Image.fromarray(np.repeat(np.repeat(np.array([PART_RGB], np.uint8), 8, 0), 8, 1))
+    png.save(out / "totem_tex.png")
+    (out / "totem_tex.mtl").write_text("newmtl paint\nKd 1 1 1\nmap_Kd totem_tex.png\n")
+    with open(out / "totem_tex.obj", "w") as fh:
+        fh.write("mtllib totem_tex.mtl\nusemtl paint\n")
+        fh.writelines(f"v {x:.5f} {y:.5f} {z:.5f}\n" for x, y, z in V)
+        fh.writelines(f"vt {u:.5f} {v:.5f}\n" for u, v in uv)
+        fh.writelines(f"f {a + 1}/{a + 1} {b + 1}/{b + 1} {c + 1}/{c + 1}\n" for a, b, c in F)
+    mat = trimesh.visual.material.PBRMaterial(baseColorTexture=png, metallicFactor=0.0)
+    tex = trimesh.Trimesh(V, F, process=False, visual=trimesh.visual.TextureVisuals(uv=uv, material=mat))
+    tex.export(out / "totem.glb")
+    rgba = np.c_[np.array(PART_RGB)[part], np.full(len(V), 255)].astype(np.uint8)
+    col = trimesh.Trimesh(V, F, vertex_colors=rgba, process=False)
+    for ext in ("gltf", "ply", "off", "3mf"):
+        col.export(out / f"totem_v.{ext}")
+    col.export(out / "totem_v.stl")
+    return out
+
+
 if __name__ == "__main__":
     out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
@@ -116,6 +154,8 @@ if __name__ == "__main__":
     write_obj(out / "totem.obj", V, F)
     write_stl(out / "totem.stl", V, F)
     print(f"totem.obj/.stl: {len(V)} vertices, {len(F)} triangulos")
+    colored(out)
+    print("totem a color: obj+mtl+png, glb, gltf, ply, off, 3mf, stl")
     if "--open" in sys.argv:
         V, F = cylinder((0, 0, 0), 8, 30, caps=False)
         write_obj(out / "tubo_abierto.obj", V, F)

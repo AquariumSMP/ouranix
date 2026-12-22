@@ -9,7 +9,7 @@ import paint
 import smooth
 import spawnproof
 import voxlib as vl
-from anatomy import BLOOM, CRYSTAL, LEAF, PLINTH, ROCK, RUIN
+from anatomy import BLOOM, CRYSTAL, FERN, LEAF, PLINTH, ROCK, RUIN, WOOD
 
 ROCK_LOOK = {
     ROCK: dict(style="rock", base=0.5, ramp=("deepslate", "cobbled_deepslate", "tuff", "cobblestone", "stone", "andesite"),
@@ -18,13 +18,15 @@ ROCK_LOOK = {
                  ramp=("polished_blackstone", "deepslate_tiles", "deepslate_bricks", "tuff", "stone_bricks", "stone")),
     RUIN: dict(style="rock", base=0.6, top=("moss_block", "moss_block", "lime_terracotta"), moss=0.6,
                ramp=("light_gray_concrete", "andesite", "polished_andesite", "diorite", "calcite", "smooth_quartz")),
+    WOOD: dict(style="horn", base=0.3, length=14, ramp=("dark_oak_wood", "spruce_wood", "stripped_spruce_wood", "stripped_oak_wood")),
+    FERN: dict(base=0.55, dither=1.0, ramp=("green_terracotta", "green_concrete", "moss_block", "lime_terracotta", "lime_concrete")),
     LEAF: dict(base=0.55, dither=1.4, ramp=("dark_oak_leaves", "spruce_leaves", "oak_leaves", "azalea_leaves", "flowering_azalea_leaves")),
 }
 
 
 def piece_of(region):
     from anatomy import FEATHER_C, FEATHER_P, FEATHER_S, MEMBRANE, WINGBONE
-    if region in (ROCK, PLINTH, LEAF, CRYSTAL, BLOOM, RUIN):
+    if region in (ROCK, PLINTH, LEAF, CRYSTAL, BLOOM, RUIN, WOOD, FERN):
         return "base"
     return "wings" if region in (MEMBRANE, WINGBONE, FEATHER_P, FEATHER_S, FEATHER_C) else "body"
 
@@ -43,7 +45,9 @@ def run(name, build, look):
         if bname.endswith("_leaves"):
             g.blocks[g.blocks == i] = vl.B(bname, persistent="true")
     n_smooth = 0 if a.no_smooth else smooth.apply(g, f)
-    base.sprinkle(g, "base", f)
+    base.sprinkle(g, "base", f, n=900)
+    for post in f.posts:
+        post(g, f)
     n_proof = spawnproof.apply(g) if a.spawnproof else 0
     man = lio.export_pieces(a.out, name, g)
     mats = lio.material_list_md(man, Path(a.out) / "materiales.md")

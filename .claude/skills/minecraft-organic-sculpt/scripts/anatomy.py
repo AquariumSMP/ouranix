@@ -6,11 +6,13 @@ y arriba, la criatura mira a +z. Ver references/anatomia.md para proporciones.
 import numpy as np
 
 import rig
+import voxlib as vl
 from rig import V, unit
 
 # regiones (paint.py pinta por region)
 (BODY, LIMB, MEMBRANE, WINGBONE, HORN, CLAW, TOOTH, EYE, PUPIL, MOUTH, PLATE, FEATHER_P, FEATHER_S, FEATHER_C,
- ROBE, TRIM, SKIN, ROCK, PLINTH, LEAF, METAL, GLOW, HAIR, HOOD, CRYSTAL, BLOOM, RUIN) = range(1, 28)
+ ROBE, TRIM, SKIN, ROCK, PLINTH, LEAF, METAL, GLOW, HAIR, HOOD, CRYSTAL, BLOOM, RUIN,
+ HEAD, BROW, LIP, WOOD, FERN) = range(1, 33)
 
 
 def cone(f, ctrl, r0, r1, region, n=14, rings=0.0):
@@ -39,7 +41,7 @@ def leg(f, hip, ball, thigh, shin, meta, r, forward=(0, 0, 1), toe=6.0):
     fwd = unit(forward)
     ankle = ball + unit(V(0, 1, 0) - fwd * 0.55) * meta
     knee, ankle = rig.ik2(hip, ankle, thigh, shin, fwd + V(0, 0.2, 0))
-    f.limb(hip, knee, r * 1.05, r * 1.6, r * 0.55, at=0.3, off=-fwd * r * 0.3, k=3, region=LIMB)
+    f.limb(hip, knee, r * 1.0, r * 1.22, r * 0.55, at=0.3, off=-fwd * r * 0.3, k=3, region=LIMB)
     f.limb(knee, ankle, r * 0.6, r * 0.75, r * 0.34, at=0.28, off=-fwd * r * 0.3, k=2.5, region=LIMB)
     f.limb(ankle, ball, r * 0.4, r * 0.42, r * 0.45, at=0.5, k=1.5, region=LIMB)
     f.ellipsoid(knee, r * 0.62, 2, LIMB)
@@ -50,8 +52,9 @@ def leg(f, hip, ball, thigh, shin, meta, r, forward=(0, 0, 1), toe=6.0):
 
 
 def head(f, base, yaw, pitch, L, gape=28.0, horn=1.0):
-    """Craneo en cuna con cejas, cuencas con ojo y pupila, mandibula abierta con bisagra, dientes y cuernos.
-    base = nuca; L = largo craneo-hocico. Devuelve el marco local at(lado, arriba, adelante)."""
+    """Craneo en cuna (plano arriba, hocico estrecho), ceja en visera, ojo saliente con anillo oscuro y pupila en
+    rendija, labio claro, mandibula abierta con dientes separados y cuernos. Regiones propias (HEAD, BROW, LIP) para
+    pintarlo limpio. L >= 36 para que los rasgos se lean. base = nuca. Devuelve el marco local at(lado, arriba, adelante)."""
     fw = rig.direction(yaw, pitch)
     rt = unit(np.cross(V(0, 1, 0), fw))
     up = np.cross(fw, rt)
@@ -59,50 +62,57 @@ def head(f, base, yaw, pitch, L, gape=28.0, horn=1.0):
     def at(x, y, z):
         return np.asarray(base, float) + rt * x * L + up * y * L + fw * z * L
 
-    skull = rig.spline([at(0, 0, -0.02), at(0, 0.035, 0.22), at(0, 0.0, 0.5), at(0, -0.035, 0.76), at(0, -0.02, 0.98)], 30)
-    f.spine(skull, rig.profile(30, [(0, 0.15 * L), (0.22, 0.19 * L), (0.5, 0.12 * L), (0.8, 0.095 * L), (1, 0.065 * L)]),
-            1.5, BODY, squash=(1.12, 0.82))
+    def bar(pts, radii, region, n=16, **kw):
+        f.spine(rig.spline(pts, n), rig.profile(n, radii), kw.pop("k", 0.8), region, **kw)
+
+    bar([at(0, 0, -0.02), at(0, 0.02, 0.2), at(0, 0.0, 0.45)], [(0, 0.13 * L), (0.45, 0.17 * L), (1, 0.105 * L)], HEAD,
+        squash=(1.2, 0.8))                                                              # caja craneal
+    bar([at(0, -0.005, 0.4), at(0, -0.02, 0.7), at(0, -0.01, 0.97)], [(0, 0.105 * L), (0.6, 0.075 * L), (1, 0.062 * L)],
+        HEAD, squash=(1.05, 0.92))                                                      # hocico
+    bar([at(0, 0.09, 0.55), at(0, 0.055, 0.78), at(0, 0.06, 0.94)], [(0, 0.035 * L), (1, 0.028 * L)], BROW, k=1.5)
     for s in (-1, 1):
-        f.spine(rig.spline([at(s * 0.08, 0.1, 0.56), at(s * 0.17, 0.165, 0.38), at(s * 0.2, 0.15, 0.2), at(s * 0.18, 0.13, 0.02)], 14),
-                rig.profile(14, [(0, 0.03 * L), (0.35, 0.065 * L), (1, 0.035 * L)]), 1.0, LIMB)
-        f.ellipsoid(at(s * 0.13, -0.05, 0.12), (0.09 * L, 0.11 * L, 0.11 * L), 1.5, BODY)     # masetero
-        f.carve(at(s * 0.225, 0.065, 0.37), 0.11 * L, 0.8)
-        eye = at(s * 0.135, 0.065, 0.37)
-        f.stamp(eye, 0.095 * L, PUPIL)                                     # cuenca oscura: enmarca el ojo
-        f.ellipsoid(eye, 0.062 * L, 0, EYE)
-        for dy in (-0.018, 0.018):                                        # pupila en rendija
-            f.stamp(at(s * 0.195, 0.065 + dy, 0.385), 0.75, PUPIL)
-        f.ellipsoid(at(s * 0.06, 0.06, 0.9), 0.045 * L, 0.8, BODY)                           # narina
-        f.carve(at(s * 0.085, 0.085, 0.96), 0.03 * L)
-    hinge = at(0, -0.075, 0.14)
+        bar([at(s * 0.06, -0.075, 0.95), at(s * 0.1, -0.08, 0.6), at(s * 0.175, -0.07, 0.3), at(s * 0.16, -0.05, 0.08)],
+            [(0, 0.022 * L), (1, 0.035 * L)], LIP, k=0.6)
+        f.ellipsoid(at(s * 0.13, -0.035, 0.13), (0.085 * L, 0.095 * L, 0.1 * L), 1.5, HEAD)     # masetero
+        f.carve(at(s * 0.225, 0.04, 0.37), 0.12 * L, 1.0)                                       # cuenca
+        eye = at(s * 0.125, 0.04, 0.37)
+        f.ellipsoid(eye, 0.085 * L, 0, EYE)
+        for dy in np.linspace(-0.055, 0.055, 9):                                                # rendija vertical
+            f.stamp(at(s * (0.125 + np.sqrt(max(0.085 ** 2 - dy ** 2, 0))), 0.04 + dy, 0.375), 1.15, PUPIL)
+        bar([at(s * 0.07, 0.085, 0.56), at(s * 0.2, 0.155, 0.42), at(s * 0.215, 0.135, 0.24), at(s * 0.17, 0.13, 0.04)],
+            [(0, 0.028 * L), (0.35, 0.058 * L), (1, 0.03 * L)], BROW)                            # ceja en visera
+        bar([at(s * 0.19, -0.02, 0.5), at(s * 0.21, -0.03, 0.34), at(s * 0.2, 0.0, 0.14)], [(0, 0.02 * L), (1, 0.04 * L)],
+            BROW)                                                                                # arco cigomatico
+        f.ellipsoid(at(s * 0.05, 0.045, 0.93), 0.042 * L, 0.8, HEAD)                             # narina
+        f.stamp(at(s * 0.085, 0.06, 0.965), 0.032 * L, PUPIL)
+    hinge = at(0, -0.09, 0.14)
     g = np.radians(gape)
     jf, ju = fw * np.cos(g) - up * np.sin(g), up * np.cos(g) + fw * np.sin(g)
 
     def jaw(x, y, z):
         return hinge + rt * x * L + ju * y * L + jf * z * L
 
-    pts = rig.spline([jaw(0, 0, -0.03), jaw(0, -0.045, 0.3), jaw(0, -0.035, 0.75)], 18)
-    f.spine(pts, rig.profile(18, [(0, 0.085 * L), (0.4, 0.075 * L), (1, 0.04 * L)]), 0.8, BODY, squash=(1.25, 0.72))
-    for t in np.linspace(0.15, 0.7, 5):                                    # paladar y lengua
-        f.stamp(jaw(0, 0.02, t), 0.065 * L, MOUTH)
-        f.stamp(at(0, -0.095, 0.3 + t * 0.8), 0.06 * L, MOUTH)
-    f.spine(rig.spline([jaw(0, 0.01, 0.1), jaw(0, 0.04, 0.4), jaw(0, 0.01, 0.66)], 8), 0.035 * L, 0, MOUTH, squash=(1.4, 0.6))
+    bar([jaw(0, -0.01, -0.03), jaw(0, -0.035, 0.3), jaw(0, -0.02, 0.76)], [(0, 0.085 * L), (0.4, 0.065 * L), (1, 0.038 * L)],
+        LIP, squash=(1.3, 0.68))
+    for t in np.linspace(0.12, 0.62, 6):                                    # fauces: suelo y paladar rojos
+        f.stamp(jaw(0, 0.02, t), 0.07 * L, MOUTH)
+        f.stamp(at(0, -0.1, 0.2 + t * 0.8), 0.058 * L, MOUTH)
+    bar([jaw(0, 0.02, 0.1), jaw(0, 0.055, 0.42), jaw(0, 0.02, 0.68)], [(0, 0.035 * L), (1, 0.028 * L)], MOUTH, n=8, k=0,
+        squash=(1.4, 0.6))
     for s in (-1, 1):
-        for i, z in enumerate((0.93, 0.8, 0.66, 0.52, 0.42)):                 # dientes
-            fang = 1.6 if i == 1 else 1.0 - i * 0.08
-            w = 0.055 + (1 - z) * 0.09
-            cone(f, [at(s * w, -0.07, z), at(s * (w + 0.008), -0.07 - 0.11 * fang, z + 0.012)], 0.026 * L, 0.35, TOOTH, 5)
-            if i < 4:
-                zz = 0.72 - i * 0.13
-                cone(f, [jaw(s * (0.05 + (1 - zz) * 0.05), 0.0, zz), jaw(s * (0.055 + (1 - zz) * 0.05), 0.085 * fang, zz)],
-                     0.022 * L, 0.35, TOOTH, 5)
+        for i, (z, long) in enumerate(((0.92, 0.8), (0.79, 1.3), (0.62, 0.65), (0.46, 0.65))):       # pocos y separados
+            w = 0.06 + (1 - z) * 0.1
+            cone(f, [at(s * w, -0.075, z), at(s * (w + 0.012), -0.075 - 0.085 * long, z + 0.012)], 0.033 * L, 0.3, TOOTH, 6)
+        for z, long in ((0.7, 1.1), (0.52, 0.6)):
+            cone(f, [jaw(s * (0.045 + (1 - z) * 0.06), 0.0, z), jaw(s * (0.055 + (1 - z) * 0.06), 0.085 * long, z)],
+                 0.028 * L, 0.3, TOOTH, 6)
         h = horn
-        cone(f, [at(s * 0.13, 0.14, 0.14), at(s * 0.24, 0.3, -0.12 * h), at(s * 0.3, 0.36, -0.46 * h),
-                 at(s * 0.27, 0.48, -0.78 * h)], 0.085 * L, 0.4, HORN, 26, rings=0.1)
-        cone(f, [at(s * 0.17, 0.03, 0.06), at(s * 0.34, 0.05, -0.18 * h), at(s * 0.43, 0.14, -0.38 * h)], 0.055 * L, 0.4, HORN, 14)
-        for i, (y, z) in enumerate(((-0.06, 0.1), (-0.13, 0.17))):           # pinchos de la mejilla
-            cone(f, [at(s * 0.16, y, z), at(s * 0.27, y - 0.04, z - 0.16 - i * 0.02)], 0.035 * L, 0.35, HORN, 7)
-    cone(f, [at(0, 0.08, 0.86), at(0, 0.17, 0.82), at(0, 0.2, 0.75)], 0.035 * L, 0.4, HORN, 7)
+        cone(f, [at(s * 0.12, 0.13, 0.12), at(s * 0.21, 0.24, -0.14 * h), at(s * 0.28, 0.27, -0.48 * h),
+                 at(s * 0.27, 0.39, -0.74 * h)], 0.078 * L, 0.4, HORN, 30, rings=0.1)
+        cone(f, [at(s * 0.17, 0.02, 0.06), at(s * 0.31, 0.03, -0.17 * h), at(s * 0.38, 0.11, -0.35 * h)], 0.045 * L, 0.4, HORN, 14)
+        for i, (y, z) in enumerate(((-0.07, 0.1), (-0.14, 0.18))):                                  # barbas
+            cone(f, [at(s * 0.14, y, z), at(s * 0.23, y - 0.05, z - 0.15 - i * 0.02)], 0.03 * L, 0.35, HORN, 7)
+    cone(f, [at(0, 0.1, 0.9), at(0, 0.18, 0.86), at(0, 0.2, 0.79)], 0.032 * L, 0.4, HORN, 7)
     return at
 
 
@@ -137,7 +147,7 @@ def bat_wing(f, shoulder, elbow, wrist, tips, anchor, normal, r=3.4, scallop=0.3
         f.triangles(tris, 0.9, MEMBRANE, uv)
     mid = (sh + wr) / 2 + (el - (sh + wr) / 2) * 0.35                         # propatagio delantero
     f.triangles([(sh, el, mid), (el, wr, mid)], 0.9, MEMBRANE, [(0.35, 0.5), (0.3, 0.5)])
-    f.limb(sh, el, r, r * 1.3, r * 0.65, at=0.3, k=2.5, region=LIMB)
+    f.limb(sh, el, r * 1.35, r * 1.65, r * 0.7, at=0.25, k=4, region=LIMB)
     f.limb(el, wr, r * 0.75, r * 0.85, r * 0.5, at=0.25, k=1.5, region=LIMB, u0=30)
     f.ellipsoid(el, r * 0.72, 1.5, LIMB)
     f.ellipsoid(wr, r * 0.7, 1, LIMB)
@@ -162,18 +172,26 @@ def feather_wing(f, shoulder, elbow, wrist, tip, normal, length, r=2.2, primarie
     d_in, out = down(wr - el), unit(tp - wr)
     d_hand = down(tp - wr)
     w = length * 0.085
+    rng = np.random.default_rng(int(abs(tp).sum() * 7))
 
-    def feather(root, direction, ln, width, layer, region, idx):
-        a = root + n * layer
-        b = a + unit(direction) * ln - n * 0.6
-        f.leaf(a, b, width, n, region, thick=0.75, camber=ln * 0.04, v=idx)
+    def feather(root, direction, ln, width, layer, region, idx, bend=0.14):
+        ln *= rng.uniform(0.86, 1.1) * (1.1 if idx % 3 == 1 else 0.94)          # mechones de tres
+        d = unit(unit(direction) + rng.uniform(-0.06, 0.06, 3))
+        a = root + n * (layer + rng.uniform(-0.25, 0.25))
+        curl = unit(out - (out @ d) * d)                                         # la punta se curva hacia fuera
+        mid = a + d * ln * 0.55 - n * 0.2
+        end = a + d * ln + curl * ln * bend * rng.uniform(0.6, 1.4) - n * rng.uniform(0.2, 1.2)
+        pts = rig.spline([a, mid, end], 7)
+        for i in range(6):                                                       # la hoja sigue la curva
+            f.leaf(pts[i], pts[i + 1], width * (0.6, 0.95, 1.0, 0.95, 0.75, 0.4)[i], n, region, thick=0.7, v=idx,
+                   urange=(i / 6, (i + 1) / 6), taper=False)
 
     for i in range(primaries):
         t = i / (primaries - 1)
         root = wr + (tp - wr) * t * 0.96
         direction = d_hand * (1 - t ** 0.9) + out * (0.12 + 0.88 * t ** 0.9) + unit(wr - el) * 0.08
         feather(root, direction, length * (0.78 + 0.3 * np.sin(np.pi * min(t * 0.75 + 0.15, 1))), w, (i % 2) * 0.45,
-                FEATHER_P, i)
+                FEATHER_P, i, 0.2)
     for i in range(secondaries):
         t = i / secondaries
         root = el + (wr - el) * t
@@ -189,6 +207,44 @@ def feather_wing(f, shoulder, elbow, wrist, tip, normal, length, r=2.2, primarie
             feather(lead[i] + V(0, 0.6, 0), d, length * ln * (1.0 - 0.35 * max(t - 0.7, 0) / 0.3), w * 0.85, layer,
                     FEATHER_C, i)
     f.spine(lead, rig.profile(44, [(0, r * 1.25), (0.3, r), (0.75, r * 0.7), (1, 0.7)]) , 1.0, FEATHER_C)
+
+
+# cara humana como pixel art (9 de ancho, filas de arriba abajo): se lee a distancia, un elipsoide pintado no
+FACE = ("HHHHHHHHH",
+        "HHHS.SHHH",
+        "HHS...SHH",
+        "HS.....SH",
+        "H.BB.BB.H",
+        "H.WE.EW.H",
+        "H...n...H",
+        "H...n...H",
+        "H..LLL..H",
+        "HS..l..SH",
+        " HS...SH ",
+        "  HS.SH  ")
+FACE_KEY = {".": "white_terracotta", "S": "brown_terracotta", "H": "brown_terracotta", "B": "terracotta",
+            "W": "calcite", "E": "blue_terracotta", "n": "white_terracotta", "L": "red_terracotta", "l": "pink_terracotta"}
+
+
+def face(f, center, depth):
+    """Rostro plano en z = center.z + depth, centrado en `center` (coordenadas enteras), con nariz de 1 bloque."""
+    cx, cy, cz = (int(round(v)) for v in center)
+    z = cz + depth
+
+    def decal(grid, field):
+        for r, row in enumerate(FACE):
+            for i, ch in enumerate(row):
+                if ch == " ":
+                    continue
+                x, y = cx + i - 4, cy + 5 - r
+                grid.blocks[x, y, z + 1:z + 4] = 0
+                grid.owner[x, y, z + 1:z + 4] = 0
+                for dz in (-1, 0):
+                    grid.put("body", x, y, z + dz, vl.B(FACE_KEY[ch]))
+        for y in (cy - 1, cy - 2):
+            grid.put("body", cx, y, z + 1, vl.B(FACE_KEY["n"]))
+
+    f.posts.append(decal)
 
 
 def plates(f, pts, radii, every, height, region=PLATE, lean=0.7, width=None, squash_v=1.0, up=(0, 1, 0)):

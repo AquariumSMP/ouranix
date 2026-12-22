@@ -38,11 +38,11 @@ def _style(spec, light, u, v, nrm, x, y, z):
     val = base + light
     alt = []
     if style == "scales":
-        p, size = spec.get("period", 3.4), spec.get("scale", 0.12)
-        row = v * 2.2
-        chev = np.abs(np.mod(row, 1.0) - 0.5) * 2                       # zigzag alrededor de la curva
-        phase = np.mod((u + chev * p * 0.55 + np.floor(row) * p * 0.5) / p, 1.0)
-        val = val + np.where(phase < 0.28, -size, np.where(phase > 0.72, size * 0.7, 0))
+        p, size = spec.get("period", 5.0), spec.get("scale", 0.22)
+        row = np.floor(u / p)
+        col = v / (2 * np.pi) * spec.get("cols", 14) + np.mod(row, 2) * 0.5        # filas al tresbolillo
+        d = u / p - row + 0.45 * (2 * np.abs(col - np.floor(col) - 0.5)) ** 2        # borde en arco
+        val = val - light * 0.75 + np.where(d < 0.3, -size, 0) + np.where((d > 0.3) & (d < 0.62), size * 0.6, 0)
         val = val - spec.get("dorsal", 0.14) * np.clip(1 - np.abs(v) / 1.1, 0, 1)
         if "belly" in spec:
             m = np.abs(v) > spec.get("belly_from", 2.25)
@@ -69,6 +69,9 @@ def _style(spec, light, u, v, nrm, x, y, z):
         val = base + np.clip(u / length, 0, 1) * 0.6 + light * 0.6 - np.where(np.mod(u, 3.0) < 1.0, 0.16, 0)
     elif style == "cloth":
         val = base + light * 1.35
+        if "folds" in spec:                                             # mismas crestas que fold= en la geometria
+            n, turn, amp = spec["folds"]
+            val = val + amp * np.cos(n * v + turn * u)
         if "trim" in spec:
             m = (u > spec.get("hem", 1e9)) | (np.abs(np.abs(v) - 0.28) < spec.get("stripe", -1))
             alt.append((m, spec["trim"], 0.55 + light))

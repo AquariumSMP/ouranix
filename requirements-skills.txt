@@ -3,7 +3,9 @@ numpy>=1.24
 Pillow>=10.1
 nbtlib>=2.0
 litemapy          # verify_litematic.py
-trimesh           # voxelize_mesh.py
+trimesh           # voxelize_mesh.py (OBJ, STL, GLB, GLTF, PLY, OFF, 3MF)
+lxml              # trimesh: lectura de 3MF
+networkx          # trimesh: grafo de escena y 3MF
 tomli>=2.0; python_version < "3.11"
 # Extras opcionales de minecraft-build-design (voxy, vídeo, capturas):
 # .claude/skills/minecraft-build-design/scripts/requirements-optional.txt
