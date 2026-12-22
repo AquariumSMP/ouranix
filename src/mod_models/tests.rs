@@ -1335,3 +1335,36 @@ fn test_jar_in_jar_depth_cap_blocks_infinite_nesting() {
     );
     let _ = std::fs::remove_dir_all(&tmp_mods);
 }
+
+#[test]
+fn bare_orientable_blocks_use_vanilla_default_state() {
+    // (block, property, vanilla 1.20.1 default)
+    let cases = [
+        ("end_rod", "facing", "up"),
+        ("lightning_rod", "facing", "up"),
+        ("amethyst_cluster", "facing", "up"),
+        ("small_amethyst_bud", "facing", "up"),
+        ("hopper", "facing", "down"),
+        ("observer", "facing", "south"),
+        ("stone_button", "face", "wall"),
+        ("lever", "face", "wall"),
+        ("furnace", "facing", "north"),
+    ];
+    for (block, key, want) in cases {
+        let values: &[&str] = if key == "face" {
+            &["ceiling", "floor", "wall"]
+        } else {
+            &["down", "east", "north", "south", "up", "west"]
+        };
+        let declared = BTreeMap::from([(
+            key.to_string(),
+            values.iter().map(|v| v.to_string()).collect::<Vec<_>>(),
+        )]);
+        assert_eq!(default_prop_value(block, key, &declared), want, "{block}");
+        let preferred: Vec<_> = values
+            .iter()
+            .filter(|v| is_preferred_default_val_for(block, key, v))
+            .collect();
+        assert_eq!(preferred, [&want], "{block}");
+    }
+}

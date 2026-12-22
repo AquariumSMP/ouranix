@@ -257,12 +257,43 @@ pub fn parse_spec_props(full_spec: &str) -> BTreeMap<String, String> {
     map
 }
 
+/// Vanilla defaults that differ from the generic guesses below (`north` / `floor`), so a bare
+/// `end_rod` stands upright here exactly as it does in game.
+fn vanilla_orientation_default(block_local: &str, key: &str) -> Option<&'static str> {
+    match key {
+        "facing" => match block_local {
+            "end_rod" | "amethyst_cluster" => Some("up"),
+            "hopper" => Some("down"),
+            "observer" => Some("south"),
+            b if b.ends_with("lightning_rod")
+                || b.ends_with("_amethyst_bud")
+                || b.ends_with("shulker_box") =>
+            {
+                Some("up")
+            }
+            _ => None,
+        },
+        "face"
+            if matches!(block_local, "lever" | "grindstone")
+                || block_local.ends_with("_button") =>
+        {
+            Some("wall")
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn default_prop_value<'a>(
     block_local: &str,
     key: &str,
     declared: &'a BTreeMap<String, Vec<String>>,
 ) -> &'a str {
     if let Some(vals) = declared.get(key) {
+        if let Some(def) = vanilla_orientation_default(block_local, key)
+            && vals.iter().any(|s| s == def)
+        {
+            return def;
+        }
         // Mushroom blocks (`red_mushroom_block`, `brown_mushroom_block`, `mushroom_stem`) default all 6 faces to `true` (outer skin)!
         if matches!(
             block_local,
@@ -363,6 +394,9 @@ pub(super) fn block_local_from_spec(full_spec: &str) -> &str {
 }
 
 pub(super) fn is_preferred_default_val_for(block_local: &str, key: &str, v: &str) -> bool {
+    if let Some(def) = vanilla_orientation_default(block_local, key) {
+        return v == def;
+    }
     if (key == "on" || key == "lit")
         && (block_local.ends_with("_on")
             || block_local.ends_with("_lit")
