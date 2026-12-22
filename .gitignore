@@ -52,3 +52,9 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+
+# Dependencias dentro de skills
+.claude/skills/**/node_modules/
+
+# Entorno Python creado por setup.sh
+/.venv/

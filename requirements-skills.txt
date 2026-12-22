@@ -1,0 +1,9 @@
+# Dependencias Python de .claude/skills (las instala ./setup.sh en .venv)
+numpy>=1.24
+Pillow>=10.1
+nbtlib>=2.0
+litemapy          # verify_litematic.py
+trimesh           # voxelize_mesh.py
+tomli>=2.0; python_version < "3.11"
+# Extras opcionales de minecraft-build-design (voxy, vídeo, capturas):
+# .claude/skills/minecraft-build-design/scripts/requirements-optional.txt
