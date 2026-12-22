@@ -493,3 +493,37 @@ fn test_try_render_camera_with_display_entity_overlay() {
         "Visible display entities must alter the rendered frame"
     );
 }
+
+/// A ray crossing the air gap above one water cell enters the next cell of the same id still above its surface.
+#[test]
+fn water_surface_has_no_gaps_between_cells() {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let cam = CameraView::new([0.5, 69.0, 7.5], [0.5, 64.9, 0.5], 30.0, [160, 120], 64.0, "day", None);
+    let render = |with_water: bool| {
+        let mut world = World::new(&assets);
+        let floor = world.palette.get_or_insert("minecraft:orange_concrete");
+        let water = world.palette.get_or_insert("minecraft:water[level=0]");
+        for x in -12..=12 {
+            for z in -12..=12 {
+                world.set_id(x, 63, z, floor);
+                if with_water {
+                    world.set_id(x, 64, z, water);
+                }
+            }
+        }
+        let png = render_camera_png(&world, &cam);
+        [
+            image::load_from_memory(&png).unwrap().to_rgba8().into_raw(),
+            render_camera_rgba_cpu_only(&world, &cam, &crate::gpu::RenderSettings::standard()),
+        ]
+    };
+    let (dry, wet) = (render(false), render(true));
+    for (name, dry, wet) in [("default", &dry[0], &wet[0]), ("cpu", &dry[1], &wet[1])] {
+        let bare = dry
+            .chunks_exact(4)
+            .zip(wet.chunks_exact(4))
+            .filter(|(d, w)| d.iter().zip(w.iter()).all(|(a, b)| a.abs_diff(*b) < 8))
+            .count();
+        assert_eq!(bare, 0, "{name}: water does not cover {bare} of {} pixels", 160 * 120);
+    }
+}

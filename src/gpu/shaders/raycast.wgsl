@@ -765,6 +765,9 @@ struct FluidHit {
     is_sloped: bool,
 };
 
+/// Fluids do their own same-neighbour test: a ray can enter the next cell above its lowered surface.
+fn is_fluid_shape(tile_b_shape: u32) -> bool { return ((tile_b_shape >> 16u) & 255u) == 32u; }
+
 fn is_same_fluid_id(bid: u32, is_lava: bool) -> bool {
     if (bid == 0u) { return false; }
     let v = palette[bid];
@@ -1879,7 +1882,7 @@ fn trace_cinematic_sample(
         if (id != 0u) {
             let vis = palette[id];
             let is_trans = (vis.flags & 1u) != 0u;
-            if (!(id == prev_id && is_trans)) {
+            if (!(id == prev_id && is_trans && !is_fluid_shape(vis.tile_b_shape))) {
                 var sub_t = max(cur_t, 0.0);
                 let max_sub_layers = select(1u, 4u, vis.custom_count > 0u && is_trans);
                 for (var sub_layer = 0u; sub_layer < max_sub_layers; sub_layer = sub_layer + 1u) {
@@ -2411,7 +2414,7 @@ fn trace_standard_sample(
         if (id != 0u) {
             let vis = palette[id];
             let is_trans = (vis.flags & 1u) != 0u;
-            if (!(id == prev_id && is_trans)) {
+            if (!(id == prev_id && is_trans && !is_fluid_shape(vis.tile_b_shape))) {
                 var sub_t = max(cur_t, 0.0);
                 let max_sub_layers = select(1u, 4u, vis.custom_count > 0u && is_trans);
                 for (var sub_layer = 0u; sub_layer < max_sub_layers; sub_layer = sub_layer + 1u) {

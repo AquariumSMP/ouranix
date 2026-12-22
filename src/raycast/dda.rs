@@ -265,8 +265,10 @@ pub fn render_camera_rgba_cpu_only(
                     } else {
                         sec.get(ix.rem_euclid(16) as usize, iy.rem_euclid(16) as usize, iz.rem_euclid(16) as usize)
                     };
-                    if id != 0 && !(id == prev_id && world.palette.vis(id).transparent) {
-                        let vis = world.palette.vis(id);
+                    let vis = world.palette.vis(id);
+                    // Fluids do their own same-neighbour test: a ray can enter the next cell above its lowered surface.
+                    let same_volume = id == prev_id && vis.transparent && !matches!(vis.shape, BlockShape::Fluid { .. });
+                    if id != 0 && !same_volume {
 
                         type ResolvedRayHit = (f32, u8, i8, [u8; 4], f32, [f32; 3], bool);
                         let live_baked_holder = if let Some(cc) = world
