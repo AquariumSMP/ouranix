@@ -51,6 +51,9 @@ pub struct StudioRenderRequest {
     pub look_at: Option<[f32; 3]>,
     #[serde(default)]
     pub orbit_degrees: Option<f32>,
+    /// Viewport angle (atan2(z, x), degrees) where an orbit or timelapse video should end.
+    #[serde(default)]
+    pub end_yaw_deg: Option<f32>,
     #[serde(default = "default_elev")]
     pub elevation_deg: f32,
     #[serde(default = "default_dist_scale")]
@@ -206,6 +209,7 @@ impl Default for StudioRenderRequest {
             watermark: false,
             watermark_text: None,
             letterbox: false,
+            end_yaw_deg: None,
             keyframes: Vec::new(),
             timelapse_strategy: default_strategy(),
             name: None,
@@ -923,7 +927,9 @@ pub fn execute_studio_render(
     let zip_stride = (total_frames / 60).max(1);
 
     let mut applied_blocks = 0usize;
-    let start_yaw = 0.68f32;
+    let start_yaw = req
+        .end_yaw_deg
+        .map_or(0.68, |yaw| yaw.to_radians() - orbit_rad);
     let mut anim_prev_keys: std::collections::HashMap<u16, u32> = std::collections::HashMap::new();
 
     for fi in 0..total_frames {

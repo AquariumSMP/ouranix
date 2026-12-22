@@ -339,6 +339,7 @@ pub(super) async fn handle_studio_preset(
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
         let mut s_req = crate::studio_render::StudioRenderRequest {
+            end_yaw_deg: None,
             mode: s_mode.to_string(),
             quality: args
                 .get("quality")

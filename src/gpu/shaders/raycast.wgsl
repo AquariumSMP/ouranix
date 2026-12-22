@@ -1308,10 +1308,10 @@ fn sky_fbm4(p_in: vec2<f32>) -> f32 {
     return acc;
 }
 
-fn cinematic_sky_lin(rd: vec3<f32>, sun: vec3<f32>, rig: SkyLightRig, mode: i32) -> vec3<f32> {
+fn cinematic_sky_lin(rd: vec3<f32>, sun: vec3<f32>, rig: SkyLightRig, mode: i32, hdr: f32) -> vec3<f32> {
     if (U.sky0.w > 0.5) {
         // x1.7: ACES + gamma crush dim preset skies, this keeps cinematic skies close to the standard look.
-        return srgb_to_lin(sky_preset_color(U.cam.xyz, rd, sun, 3.0)) * 1.7;
+        return srgb_to_lin(sky_preset_color(U.cam.xyz, rd, sun, hdr)) * 1.7;
     }
     let dy = max(rd.y, 0.0);
     let grad = pow(dy, 0.52);
@@ -1515,7 +1515,7 @@ fn gather_point_lights_cinematic(hp: vec3<f32>, nrm: vec3<f32>, rig: SkyLightRig
 
 /// Raytraced secondary reflection ray for rippling water surfaces (reflects buildings, lanterns & sky!).
 fn trace_reflection_ray(ro: vec3<f32>, rd: vec3<f32>, sun: vec3<f32>, rig: SkyLightRig, mode: i32) -> vec3<f32> {
-    let sky_c = cinematic_sky_lin(rd, sun, rig, mode);
+    let sky_c = cinematic_sky_lin(rd, sun, rig, mode, 3.0);
     var ix = i32(floor(ro.x));
     var iy = i32(floor(ro.y));
     var iz = i32(floor(ro.z));
@@ -1684,7 +1684,8 @@ fn trace_gi_irradiance(
             }
         }
         if (!hit_b) {
-            let sky_s = cinematic_sky_lin(bd, sun, rig, mode);
+            // hdr 0: the few GI bounce rays would turn every star they hit into a white dot.
+            let sky_s = cinematic_sky_lin(bd, sun, rig, mode, 0.0);
             gi_acc = gi_acc + sky_s * (0.78 * rig.sky_ambient);
         }
     }
@@ -1786,7 +1787,7 @@ fn trace_cinematic_sample(
     py: u32,
     salt: u32,
 ) -> vec3<f32> {
-    let bg_sky = cinematic_sky_lin(rd, sun, rig, mode);
+    let bg_sky = cinematic_sky_lin(rd, sun, rig, mode, 3.0);
     let sky_on = U.sky0.w > 0.5;
     let fog_start = select(U.up.w, U.up.w / max(U.sky3.w, 0.25), sky_on);
     let fog_col = select(bg_sky, srgb_to_lin(U.sky3.xyz), sky_on);

@@ -2240,6 +2240,9 @@ async function startStudioRender() {
     watermark_text: wmTxt || null,
     letterbox: !!optionalElement('studioChkLetterbox', 'input')?.checked,
     keyframes: studioMode === 'keyframe' ? studioKeyframes : [],
+    ...(requiredElement('studioChkEndView', 'input').checked && {
+      end_yaw_deg: Math.atan2(camera.position.z - controls.target.z, camera.position.x - controls.target.x) * 180 / Math.PI,
+    }),
     timelapse_strategy: requiredElement('studioTlStrategy', 'select').value || 'auto',
     ...(studioMode === 'poster' && requiredElement('studioCamMode', 'select').value === 'viewport' && {
       cam: [camera.position.x, camera.position.y, camera.position.z],
