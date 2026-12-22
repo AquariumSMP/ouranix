@@ -58,7 +58,7 @@ class Build:
     """v[y,z,x] = palette index, pal = block states, names = their names without namespace, S = solid mask,
     x/y/z = coordinate grids, lab = component id per block (1 = largest; blocks up to 2 apart are joined)."""
     def __init__(s, path):
-        regions = list(read_nbt(gzip.open(path).read())["Regions"].values())
+        nbt = read_nbt(gzip.open(path).read()); s.data_version = nbt.get("MinecraftDataVersion"); regions = list(nbt["Regions"].values())
         lo = [min(min(r["Position"][c], r["Position"][c] + r["Size"][c] + 1) for r in regions) for c in "xyz"]
         hi = [max(max(r["Position"][c] + 1, r["Position"][c] + r["Size"][c]) for r in regions) for c in "xyz"]
         s.pal = ["minecraft:air"]; index = {"minecraft:air": 0}
@@ -236,6 +236,17 @@ def blocks_at(prj, b, T, shot, t):
     return m if h is None else m & ~h
 
 
+def warn_inside(b, T, shots):
+    """a camera inside a block films nothing but its texture"""
+    for s in shots:
+        if len(s.keys) not in (2, 3): continue
+        bad = []
+        for i in range(s.n):
+            x, y, z = (math.floor(q) for q in camera(s.keys, i / max(1, s.n - 1))[0])
+            if 0 <= y < b.S.shape[0] and 0 <= z < b.S.shape[1] and 0 <= x < b.S.shape[2] and b.S[y, z, x] and (s.live or T[y, z, x] <= s.t0 + i / FPS): bad.append(i)
+        if bad: print(f"WARNING: {s.name}: the camera is inside a block in {len(bad)} of {s.n} frames ({bad[0]}..{bad[-1]})")
+
+
 def sheet(files, labels, cols, out, w=640):
     ims = [Image.open(f).convert("RGB") for f in files]; ims = [i.resize((w, i.height * w // i.width)) for i in ims]; h = max(i.height for i in ims) + 14
     S = Image.new("RGB", (cols * (w + 4), -(-len(ims) // cols) * h)); d = ImageDraw.Draw(S)
@@ -244,7 +255,7 @@ def sheet(files, labels, cols, out, w=640):
 
 
 def cmd_info(b, out):
-    print("size x,y,z:", b.v.shape[2], b.v.shape[0], b.v.shape[1], "| blocks:", int(b.S.sum()))
+    print("size x,y,z:", b.v.shape[2], b.v.shape[0], b.v.shape[1], "| blocks:", int(b.S.sum()), "| Minecraft data version:", b.data_version)
     count = collections.Counter()
     for n, c in zip(b.names, np.bincount(b.v[b.S], minlength=len(b.pal))): count[str(n)] += int(c)
     print("main blocks:", ", ".join(f"{n} {c}" for n, c in count.most_common(40)))
@@ -365,6 +376,7 @@ def main():
     if any(not s.live for s in todo):
         order = Order(b); prj.order(b, order); T = order.T
         if lost := int((b.S & np.isinf(T)).sum()): print(f"WARNING: {lost} blocks have no place in order() and never appear")
+    warn_inside(b, T, todo)
     if o.cmd == "preview": cmd_preview(prj, b, T, todo, o.args[0])
     else: cmd_render(prj, b, T, todo, clips)
 

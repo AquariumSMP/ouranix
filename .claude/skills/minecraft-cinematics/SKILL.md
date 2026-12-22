@@ -55,7 +55,7 @@ EDITS = {"construccion": {"music": ("pista.mp3", 15.8), "cuts": [("01_base", Non
 - `b`: máscaras y coordenadas en orden `[y,z,x]`: `b.x b.y b.z`, `b.S` (sólidos), `b.isin(...)`, `b.lab` (componente, 1 = el mayor), `b.enclosed(muro)` (5 o 6 = está dentro).
 - `o.lay` pone la misma cantidad de bloques por segundo. Si dos `lay` comparten un bloque, manda el último.
 - `cuts`: toma, segundos (`None` = entera), rótulo y velocidad opcional. Las de construcción se aceleran para caber; las de obra terminada se recortan.
-- Opcionales: `MC` (versión, por defecto 1.20.1), `SMOKE`, `SKY`, `LOOK`, `GRADE`, `FONT`, y `gain` en un edit (filtro de volumen de ffmpeg).
+- Opcionales: `MC` (por defecto 1.20.1; `info` da la data version: 3465 = 1.20.1, 4556 = 1.21.10; usa la versión de Ouranix más cercana), `SMOKE`, `SKY`, `LOOK`, `GRADE`, `FONT`, y `gain` en un edit (filtro de volumen de ffmpeg).
 
 ## Claves de cada toma
 
@@ -74,7 +74,7 @@ EDITS = {"construccion": {"music": ("pista.mp3", 15.8), "cuts": [("01_base", Non
 | Síntoma | Causa y arreglo |
 |---|---|
 | El corte transversal parpadea | el plano avanza bloque a bloque por filas iguales: avanza en módulos enteros (7 en el horno) |
-| Negro o textura gigante | la cámara está dentro de un bloque: `preview` y muévela |
+| Negro, textura gigante o `WARNING: the camera is inside a block` | la cámara está dentro de un bloque: muévela |
 | La cámara atraviesa la obra | con 3 cámaras la curva pasa por la del medio: aléjala |
 | Muy oscuro | sube `gamma` en `GRADE`, no `exposure`: esa quema las luces |
 | Rótulo con un número | cuéntalo en la obra (`b.isin("furnace").sum()`), y solo en esa parte |
