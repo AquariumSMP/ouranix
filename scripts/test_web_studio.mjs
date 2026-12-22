@@ -92,7 +92,7 @@ function testHtmlAssetLinks() {
 }
 
 function testCrossModuleGlobalGuards() {
-  const files = fs.readdirSync(JS_DIR).filter((f) => f.endsWith('.js') && f !== 'i18n_en.js').sort();
+  const files = fs.readdirSync(JS_DIR).filter((f) => f.endsWith('.js') && f !== 'i18n_en.js' && f !== 'i18n_es.js').sort();
   const definedWindowProps = new Set();
   const sources = new Map();
 
@@ -307,7 +307,7 @@ function testUiBindingsAndI18nRuntimeSmoke() {
   sandbox.globalThis = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  for (const fname of ['ui_bindings.js', 'i18n_en.js', 'i18n.js']) {
+  for (const fname of ['ui_bindings.js', 'i18n_en.js', 'i18n_es.js', 'i18n.js']) {
     const code = fs.readFileSync(path.join(JS_DIR, fname), 'utf8');
     vm.runInContext(code, ctx, { filename: fname });
   }
@@ -342,6 +342,18 @@ function testUiBindingsAndI18nRuntimeSmoke() {
   assert.equal(textNode.nodeValue, '渲染工坊', 'DOM text node must restore original ZH text on toggle()');
   assert.equal(sandbox.window.OuranixI18n.t('渲染工坊'), '渲染工坊');
   assert.equal(langEvents, 2, 'Expected 2 ouranix:langchange events');
+
+  // 3. Spanish: normalizeLang accepts es / es-*, text translates from the same Chinese key, and zh/en still restore.
+  assert.equal(sandbox.window.OuranixI18n.setLang('es-MX'), 'es');
+  const es = sandbox.window.OuranixI18n.t('渲染工坊');
+  assert.ok(es && !/[\u3400-\u9fff]/.test(es), `Expected a Spanish translation, got: ${es}`);
+  assert.equal(textNode.nodeValue, es, 'DOM text node must translate on setLang("es")');
+  assert.equal(sandbox.window.OuranixI18n.t('使用手册'), 'Manual de usuario');
+  assert.equal(mockDocument.documentElement.lang, 'es');
+  sandbox.window.OuranixI18n.setLang('en');
+  assert.equal(textNode.nodeValue, translated, 'switching es -> en must re-translate from the Chinese source');
+  sandbox.window.OuranixI18n.setLang('zh');
+  assert.equal(textNode.nodeValue, '渲染工坊');
 
   // Ensure registered action callback can still be called cleanly
   assert.equal(calledArg, null);

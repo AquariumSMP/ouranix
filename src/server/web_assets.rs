@@ -57,6 +57,7 @@ mod tests {
             ("js/ui_bindings.js", "application/javascript; charset=utf-8"),
             ("js/i18n.js", "application/javascript; charset=utf-8"),
             ("js/i18n_en.js", "application/javascript; charset=utf-8"),
+            ("js/i18n_es.js", "application/javascript; charset=utf-8"),
             ("js/manual.js", "application/javascript; charset=utf-8"),
             (
                 "js/client_jar_modal.js",

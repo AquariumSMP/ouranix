@@ -1853,7 +1853,7 @@
     if (!(inp instanceof HTMLInputElement)) return;
     const val = (inp.value || "").trim();
     if (
-      lang === "en" &&
+      lang !== "zh" &&
       (val === SAMPLE_PROMPTS.jiangnan ||
         val === SAMPLE_PROMPTS.open ||
         val === SAMPLE_PROMPTS.winter)

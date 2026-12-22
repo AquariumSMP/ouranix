@@ -46,6 +46,7 @@ struct Uniforms {
     sky3: vec4<f32>,
     sky4: vec4<f32>,
     sky5: vec4<f32>,
+    sky6: vec4<f32>, // panorama: width, height, enabled (0/1), extra fog exp2 density (1/blocks)
 };
 
 @group(0) @binding(0) var<uniform> U: Uniforms;
@@ -55,6 +56,7 @@ struct Uniforms {
 @group(0) @binding(4) var<storage, read> atlas: array<u32>;
 @group(0) @binding(5) var<storage, read_write> out_pixels: array<u32>;
 @group(0) @binding(6) var<storage, read> custom_boxes: array<GpuModelBox>;
+@group(0) @binding(7) var<storage, read> sky_img: array<u32>;
 
 fn div_floor16(v: i32) -> i32 {
     return v >> 4u;
@@ -132,11 +134,48 @@ fn sky_color(dy: f32, sun_dot: f32, mode: i32) -> vec3<f32> {
     return c;
 }
 
+// Equirectangular panorama, bilinear. u = atan2(z, x)/2pi + 0.5 (u=0.5 is +X/east, 0.25 is -Z/north), v = acos(y)/pi (0 = zenith).
+fn sky_img_texel(x: i32, y: i32, w: i32, h: i32) -> vec3<f32> {
+    let xi = ((x % w) + w) % w;
+    let yi = clamp(y, 0, h - 1);
+    return unpack4x8unorm(sky_img[u32(yi * w + xi)]).rgb;
+}
+
+fn sky_image_color(rd: vec3<f32>) -> vec3<f32> {
+    let w = i32(U.sky6.x);
+    let h = i32(U.sky6.y);
+    let u = atan2(rd.z, rd.x) * 0.15915494 + 0.5;
+    let v = acos(clamp(rd.y, -1.0, 1.0)) * 0.31830989;
+    let fx = u * U.sky6.x - 0.5;
+    let fy = v * U.sky6.y - 0.5;
+    let x0 = i32(floor(fx));
+    let y0 = i32(floor(fy));
+    let tx = fx - floor(fx);
+    let ty = fy - floor(fy);
+    let a = mix(sky_img_texel(x0, y0, w, h), sky_img_texel(x0 + 1, y0, w, h), tx);
+    let b = mix(sky_img_texel(x0, y0 + 1, w, h), sky_img_texel(x0 + 1, y0 + 1, w, h), tx);
+    return mix(a, b, ty);
+}
+
 // Procedural sky preset (dimensions + custom skies). `hdr` scales sun/moon/star brightness (1.0 sRGB path, >1 cinematic).
+// Extra exp2 haze on top of the distance fog (U.sky6.w = density in 1/blocks, 0 = off): transmittance
+// exp(-(k*d)^2), the same formula as three.js FogExp2 so the Studio viewport matches. Returns `c` untouched when off.
+fn extra_fog_mix(c: vec3<f32>, fog_c: vec3<f32>, d: f32) -> vec3<f32> {
+    let k = U.sky6.w;
+    if (k <= 0.0) {
+        return c;
+    }
+    let x = k * d;
+    return mix(c, fog_c, 1.0 - exp(-x * x));
+}
+
 fn sky_preset_color(ro: vec3<f32>, rd: vec3<f32>, sun: vec3<f32>, hdr: f32) -> vec3<f32> {
     let dy = rd.y;
     let t = pow(clamp(abs(dy), 0.0, 1.0), 0.55);
     var c = mix(U.sky1.xyz, select(U.sky2.xyz, U.sky0.xyz, dy >= 0.0), t);
+    if (U.sky6.z > 0.5) {
+        c = sky_image_color(rd); // panorama replaces the gradient; stars, clouds and sun still layer on top
+    }
     let stars = U.sky1.w;
     if (stars > 0.0 && dy > -0.02) {
         let sp = rd * 360.0;
@@ -1989,6 +2028,7 @@ fn trace_cinematic_sample(
                             let ft_w = clamp((total_dw - fog_start) / max(U.right.w - fog_start, 1.0), 0.0, 0.88);
                             w_col = mix(w_col, fog_col, ft_w * ft_w);
                         }
+                        w_col = extra_fog_mix(w_col, fog_col, total_dw);
                         let rem_w = 1.0 - acc_a;
                         acc_rgb = acc_rgb + w_col * w_alpha * rem_w;
                         acc_a = acc_a + w_alpha * rem_w;
@@ -2097,6 +2137,7 @@ fn trace_cinematic_sample(
                             let ft = clamp((total_d - fog_start) / max(U.right.w - fog_start, 1.0), 0.0, 0.88);
                             col = mix(col, fog_col, ft * ft);
                         }
+                        col = extra_fog_mix(col, fog_col, total_d);
                         let rem = 1.0 - acc_a;
                         acc_rgb = acc_rgb + col * alpha * rem;
                         acc_a = acc_a + alpha * rem;
@@ -2511,6 +2552,9 @@ fn trace_standard_sample(
                             let ft_w = clamp((total_dw - fog_start) / max(U.right.w - fog_start, 1.0), 0.0, 0.88);
                             w_col = mix(w_col, fog_col, ft_w * ft_w);
                         }
+                        if (!is_transparent_bg) {
+                            w_col = extra_fog_mix(w_col, fog_col, total_dw);
+                        }
                         let w_alpha = 0.58;
                         let rem_w = 1.0 - acc_a;
                         acc_rgb = acc_rgb + w_col * w_alpha * rem_w;
@@ -2573,6 +2617,9 @@ fn trace_standard_sample(
                         if (!is_transparent_bg && total_d > fog_start) {
                             let ft = clamp((total_d - fog_start) / max(U.right.w - fog_start, 1.0), 0.0, 0.88);
                             col = mix(col, fog_col, ft * ft);
+                        }
+                        if (!is_transparent_bg) {
+                            col = extra_fog_mix(col, fog_col, total_d);
                         }
                         let rem = 1.0 - acc_a;
                         acc_rgb = acc_rgb + col * alpha * rem;

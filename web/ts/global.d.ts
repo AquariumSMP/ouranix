@@ -1,6 +1,6 @@
 type OuranixActionHandler = (...args: unknown[]) => void;
 
-type OuranixLang = "zh" | "en";
+type OuranixLang = "zh" | "en" | "es";
 
 interface OuranixI18nDict {
   exact?: Readonly<Record<string, string>>;
@@ -37,5 +37,6 @@ interface Window {
   OuranixUI?: Readonly<OuranixUIApi>;
   OuranixI18n?: Readonly<OuranixI18nApi>;
   __OURANIX_I18N_EN__?: OuranixI18nDict;
+  __OURANIX_I18N_ES__?: OuranixI18nDict;
   selectWorkflow?: (id: string) => Promise<void>;
 }

@@ -171,32 +171,57 @@ test('file:// manual: sound icon has an accessible name and toggles both ways of
   assert.equal(await sound.ariaSnapshot(), off);
 });
 
-test('Studio language toggle switches UI between Chinese and English', async t => {
+test('Studio language selector switches UI between Chinese, English and Spanish', async t => {
   const page = await fixture.open(t, { locale: 'zh-CN' });
-  const langBtn = page.locator('#btnLangToggle');
-  const langTxt = page.locator('#btnLangToggleText');
+  const sel = page.locator('#langSel');
   const studioBtn = page.locator('#btnStudio');
-  assert.equal((await langTxt.innerText()).trim(), 'EN');
+  assert.equal(await sel.inputValue(), 'zh');
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-CN');
-  await langBtn.click();
-  assert.equal((await langTxt.innerText()).trim(), '中文');
+  await sel.selectOption('en');
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
   assert.match(await studioBtn.innerText(), /Render/i);
-  await langBtn.click();
-  assert.equal((await langTxt.innerText()).trim(), 'EN');
+  await sel.selectOption('es');
+  assert.equal(await page.evaluate(() => document.documentElement.lang), 'es');
+  assert.equal(await page.evaluate(() => localStorage.getItem('ouranix_lang')), 'es');
+  assert.match(await page.locator('#btnManual').getAttribute('aria-label'), /Manual de usuario/);
+  await sel.selectOption('zh');
+  assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-CN');
+  assert.match(await studioBtn.innerText(), /渲染工坊/);
+  assert.equal(await page.locator('#btnManual').getAttribute('aria-label'), '使用手册');
+});
+
+test('Studio defaults to English under an en-US browser locale and switches to Chinese', async t => {
+  const page = await fixture.open(t, { locale: 'en-US' });
+  const sel = page.locator('#langSel');
+  const studioBtn = page.locator('#btnStudio');
+  assert.equal(await sel.inputValue(), 'en');
+  assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
+  assert.match(await studioBtn.innerText(), /Render/i);
+  await sel.selectOption('zh');
+  assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-CN');
   assert.match(await studioBtn.innerText(), /渲染工坊/);
 });
 
-test('Studio defaults to English under an en-US browser locale and toggles back to Chinese', async t => {
-  const page = await fixture.open(t, { locale: 'en-US' });
-  const langBtn = page.locator('#btnLangToggle');
-  const langTxt = page.locator('#btnLangToggleText');
-  const studioBtn = page.locator('#btnStudio');
-  assert.equal((await langTxt.innerText()).trim(), '中文');
-  assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
-  assert.match(await studioBtn.innerText(), /Render/i);
-  await langBtn.click();
-  assert.equal((await langTxt.innerText()).trim(), 'EN');
-  assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-CN');
-  assert.match(await studioBtn.innerText(), /渲染工坊/);
+test('?lang=es applies Spanish in Studio and the manual, persists across reloads, and es-* locales are detected', async t => {
+  const page = await fixture.open(t, { locale: 'zh-CN', search: '?lang=es' });
+  assert.equal(await page.locator('#langSel').inputValue(), 'es');
+  assert.equal(await page.evaluate(() => document.documentElement.lang), 'es');
+  assert.match(await page.locator('#btnManual').getAttribute('aria-label'), /Manual de usuario/);
+  assert.ok(!/[\u3400-\u9fff]/.test(await page.locator('.cluster').first().innerText()), 'no CJK left in the top bar');
+  await page.reload({ waitUntil: 'load' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('ouranix_lang')), 'es');
+  const manual = await fixture.open(t, { manual: true, locale: 'zh-CN', search: '?lang=es' });
+  assert.equal(await manual.evaluate(() => document.documentElement.lang), 'es');
+  const detected = await fixture.open(t, { locale: 'es-MX' });
+  assert.equal(await detected.evaluate(() => document.documentElement.lang), 'es');
+});
+
+test('?lang=zh and ?lang=en are unchanged by the Spanish dictionary', async t => {
+  const zh = await fixture.open(t, { locale: 'en-US', search: '?lang=zh' });
+  assert.equal(await zh.evaluate(() => document.documentElement.lang), 'zh-CN');
+  assert.equal(await zh.locator('#btnManual').getAttribute('aria-label'), '使用手册');
+  const en = await fixture.open(t, { locale: 'zh-CN', search: '?lang=en' });
+  assert.equal(await en.evaluate(() => document.documentElement.lang), 'en');
+  assert.notEqual(await en.locator('#btnManual').getAttribute('aria-label'), '使用手册');
+  assert.ok(!/[\u3400-\u9fff]/.test(await en.locator('#btnManual').getAttribute('aria-label')));
 });

@@ -498,6 +498,11 @@ pub(super) async fn handle_studio_preset(
                 .get("sky_preset")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string()),
+            extra_fog: args
+                .get("extra_fog")
+                .and_then(|v| v.as_f64())
+                .map(|v| v as f32),
+            sky_custom: None,
             sky: None,
         };
         s_req.resolve_sky(&state.exports_dir)?;

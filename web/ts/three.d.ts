@@ -1,6 +1,7 @@
 declare module "three" {
   export const ACESFilmicToneMapping: number;
   export const SRGBColorSpace: string;
+  export const EquirectangularReflectionMapping: number;
   export const RGBAFormat: number;
   export const NearestFilter: number;
   export const UnsignedIntType: number;
@@ -178,6 +179,7 @@ declare module "three" {
     type: number;
     format: number;
     colorSpace: string;
+    mapping: number;
     generateMipmaps: boolean;
     flipY: boolean;
     needsUpdate: boolean;

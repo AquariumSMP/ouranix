@@ -49,7 +49,7 @@ def http_get(url: str) -> tuple[int, dict[str, str], bytes]:
 def verify_embedded_scripts(base_url: str) -> int:
     js_dir = ROOT / "web" / "js"
     names = sorted(script.relative_to(js_dir).as_posix() for script in js_dir.rglob("*.js"))
-    required = {"ui_bindings.js", "manual.js", "studio.js", "client_jar_modal.js", "parts_history_panel.js", "i18n.js", "i18n_en.js"}
+    required = {"ui_bindings.js", "manual.js", "studio.js", "client_jar_modal.js", "parts_history_panel.js", "i18n.js", "i18n_en.js", "i18n_es.js"}
     missing = required.difference(names)
     assert not missing, f"Missing frontend entry points: {sorted(missing)}"
     for name in names:

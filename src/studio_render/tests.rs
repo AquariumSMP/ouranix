@@ -965,3 +965,31 @@ fn test_request_sky_fields_default_to_none_and_resolve() {
     let mut bad: StudioRenderRequest = serde_json::from_str(r#"{"dimension":"aether"}"#).unwrap();
     assert!(bad.resolve_sky(&exports).is_err());
 }
+
+#[test]
+fn test_request_extra_fog_and_unsaved_sky_custom() {
+    let exports = std::env::temp_dir().join("ouranix_test_sky_custom").join("exports");
+    // Absent: render settings leave extra fog unset (identical render to before).
+    let mut old: StudioRenderRequest = serde_json::from_str(r#"{"dimension":"nether"}"#).unwrap();
+    old.resolve_sky(&exports).unwrap();
+    assert_eq!(build_render_settings(&old, 1, 0.0, None).extra_fog, None);
+    // Present: clamped, and carried into the settings.
+    for (raw, want) in [("0.4", 0.4), ("7", 1.0), ("-2", 0.0)] {
+        let mut r: StudioRenderRequest = serde_json::from_str(&format!(r#"{{"extra_fog":{raw}}}"#)).unwrap();
+        r.resolve_sky(&exports).unwrap();
+        assert_eq!(build_render_settings(&r, 1, 0.0, None).extra_fog, Some(want));
+    }
+    // Unsaved panel values win over dimension / sky_preset and are sanitised.
+    let mut custom: StudioRenderRequest = serde_json::from_str(
+        r#"{"dimension":"end","sky_preset":"missing","sky_custom":{"zenith":[9,0.5,-1],"stars":0.2,"fog":{"density":2.0,"extra":0.3}}}"#,
+    )
+    .unwrap();
+    custom.resolve_sky(&exports).unwrap();
+    let sky = build_render_settings(&custom, 1, 0.0, None).sky.expect("custom sky");
+    assert_eq!((sky.zenith, sky.stars, sky.fog.extra), ([1.0, 0.5, 0.0], 0.2, 0.3));
+    // A custom image name that is not <valid-name>.png is dropped, never read as a path.
+    let mut evil: StudioRenderRequest =
+        serde_json::from_str(r#"{"sky_custom":{"image":"../../etc/passwd"}}"#).unwrap();
+    evil.resolve_sky(&exports).unwrap();
+    assert!(evil.sky.unwrap().image.is_none());
+}

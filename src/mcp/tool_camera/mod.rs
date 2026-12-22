@@ -180,6 +180,24 @@ pub(super) fn parse_views_list(
     Ok(parse_views_list_ex(state, lib_dir, args, "front")?.0)
 }
 
+/// `dimension` / `sky_preset` / `extra_fog` tool arguments as a GPU sky override (errors on unknown values).
+pub(super) fn sky_override_from_args(
+    state: &AppState,
+    args: &Value,
+) -> Result<crate::gpu::SkyOverride, String> {
+    Ok(crate::gpu::SkyOverride {
+        sky: crate::sky_presets::resolve(
+            &crate::sky_presets::dir_for(&state.exports_dir),
+            args.get("dimension").and_then(|v| v.as_str()),
+            args.get("sky_preset").and_then(|v| v.as_str()),
+        )?,
+        extra_fog: args
+            .get("extra_fog")
+            .and_then(|v| v.as_f64())
+            .map(|v| crate::sky_presets::clean_extra_fog(v as f32)),
+    })
+}
+
 pub(super) fn parse_user_bounds(args: &Value) -> Option<[i32; 6]> {
     args.get("bounds").and_then(|v| v.as_array()).and_then(|a| {
         if a.len() == 6 {
@@ -482,55 +500,60 @@ pub(super) async fn handle_capture_camera(
             .get("quality")
             .and_then(|v| v.as_str())
             .unwrap_or("standard");
+        let sky_ov = sky_override_from_args(&state, args)?;
         let (final_png, mut meta) = {
             let w = wf.world.read();
             let b = user_bounds
                 .or_else(|| w.occupied_bounds())
                 .unwrap_or([-8, 64, -8, 8, 76, 8]);
-            let (png_bytes, mut m) = if is_multiscale {
-                crate::raycast::try_render_multiscale_png(
-                    &w,
-                    b,
-                    fov,
-                    width,
-                    height,
-                    time_of_day,
-                    req_quality,
-                )?
-            } else if is_ortho_sheet {
-                crate::raycast::try_render_ortho_elevations_png(
-                    &w,
-                    b,
-                    &crate::raycast::OrthoElevationOpts {
-                        front_axis,
-                        width,
-                        height,
-                        time_of_day,
-                        overlay_grid,
-                        overlay_axes,
-                    },
-                )?
-            } else if is_closeups {
-                crate::raycast::try_render_closeups_png(
-                    &w,
-                    b,
-                    width,
-                    height,
-                    time_of_day,
-                    overlay_axes,
-                    overlay_grid,
-                )?
-            } else {
-                crate::raycast::try_render_turnaround_png(
-                    &w,
-                    b,
-                    fov,
-                    width,
-                    height,
-                    time_of_day,
-                    clip_y,
-                )?
-            };
+            // Sync block only: the thread-local sky override must not live across an `.await`.
+            let (png_bytes, mut m) =
+                crate::gpu::with_sky_override(&sky_ov, || -> Result<_, String> {
+                    Ok(if is_multiscale {
+                        crate::raycast::try_render_multiscale_png(
+                            &w,
+                            b,
+                            fov,
+                            width,
+                            height,
+                            time_of_day,
+                            req_quality,
+                        )?
+                    } else if is_ortho_sheet {
+                        crate::raycast::try_render_ortho_elevations_png(
+                            &w,
+                            b,
+                            &crate::raycast::OrthoElevationOpts {
+                                front_axis,
+                                width,
+                                height,
+                                time_of_day,
+                                overlay_grid,
+                                overlay_axes,
+                            },
+                        )?
+                    } else if is_closeups {
+                        crate::raycast::try_render_closeups_png(
+                            &w,
+                            b,
+                            width,
+                            height,
+                            time_of_day,
+                            overlay_axes,
+                            overlay_grid,
+                        )?
+                    } else {
+                        crate::raycast::try_render_turnaround_png(
+                            &w,
+                            b,
+                            fov,
+                            width,
+                            height,
+                            time_of_day,
+                            clip_y,
+                        )?
+                    })
+                })?;
             if let Some(ref cmp_p) = compare_image {
                 let (dp, dm) = crate::vision::compose_side_by_side_diff_with_metrics_ex(
                     None,
@@ -648,11 +671,9 @@ pub(super) async fn handle_capture_camera(
         crate::gpu::RenderSettings::standard()
     };
     render_cfg.transparent_bg = is_transparent_req;
-    render_cfg.sky = crate::sky_presets::resolve(
-        &crate::sky_presets::dir_for(&state.exports_dir),
-        args.get("dimension").and_then(|v| v.as_str()),
-        args.get("sky_preset").and_then(|v| v.as_str()),
-    )?;
+    let sky_ov = sky_override_from_args(&state, args)?;
+    render_cfg.sky = sky_ov.sky;
+    render_cfg.extra_fog = sky_ov.extra_fog;
     let include_audit_req = args
         .get("include_audit")
         .and_then(|v| v.as_bool())
@@ -908,7 +929,11 @@ pub(super) async fn handle_capture_camera(
             let mut snap = w.clone_for_studio(false);
             let mut pkeys = std::collections::HashMap::new();
             crate::anim_tex::apply_anim_frame_for_render(&mut snap.palette, at_sec, &mut pkeys);
-            let eff_cfg = if is_cinematic_req || is_vanilla_req || is_transparent_req || render_cfg.sky.is_some() {
+            let eff_cfg = if is_cinematic_req
+                || is_vanilla_req
+                || is_transparent_req
+                || render_cfg.sky.is_some()
+            {
                 render_cfg.clone()
             } else {
                 crate::gpu::RenderSettings::standard()
@@ -921,7 +946,11 @@ pub(super) async fn handle_capture_camera(
             let out = out_res?;
             (out.bytes, out.renderer)
         } else {
-            let eff_cfg = if is_cinematic_req || is_vanilla_req || is_transparent_req || render_cfg.sky.is_some() {
+            let eff_cfg = if is_cinematic_req
+                || is_vanilla_req
+                || is_transparent_req
+                || render_cfg.sky.is_some()
+            {
                 render_cfg.clone()
             } else {
                 crate::gpu::RenderSettings::standard()
@@ -1032,6 +1061,9 @@ pub(super) async fn handle_capture_camera(
         "transparent": is_transparent_req,
         "resolution": [width, height]
     });
+    if render_cfg.extra_fog.is_some_and(|e| e > 0.0) {
+        resp_meta["extra_fog"] = json!(render_cfg.extra_fog);
+    }
     if render_cfg.sky.is_some() {
         resp_meta["sky"] = json!(
             args.get("sky_preset")
@@ -1039,8 +1071,9 @@ pub(super) async fn handle_capture_camera(
                 .and_then(|v| v.as_str())
         );
         if !used_renderer.to_string().contains("gpu") {
-            resp_meta["sky_note"] =
-                json!("dimension / sky_preset is GPU-only and was ignored by the CPU renderer.");
+            resp_meta["sky_note"] = json!(
+                "dimension / sky_preset / extra_fog are GPU-only and were ignored by the CPU renderer."
+            );
         }
     }
     if let Some(ref dm) = diff_metrics_opt {

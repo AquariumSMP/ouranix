@@ -32,7 +32,7 @@ async function put(root, file, value) {
 }
 
 test('committed deferred browser scripts parse as classic scripts, not just as ESM', async () => {
-  for (const name of ['manual.js', 'ui_bindings.js', 'i18n.js', 'i18n_en.js']) {
+  for (const name of ['manual.js', 'ui_bindings.js', 'i18n.js', 'i18n_en.js', 'i18n_es.js']) {
     const source = await readFile(new URL(`../web/js/${name}`, import.meta.url), 'utf8');
     new Script(source, { filename: name });
   }

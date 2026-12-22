@@ -439,6 +439,14 @@ Pure-TCP 通道（`assert_craft_pass()` 与 `export(check=True)`）强制执行*
 - **电影光影（`quality="cinematic"`）**：硬件 GPU 路径追踪软阴影、水面反射、体积雾、景深（DoF）与自然泛光。
 - **专业相机预设与 MP4 导出**：`multiscale`（宏观+第五立面+中观+1.62m 四宫格）、`walkthrough_3pt`（入口 → 转折 → 内部回望 1.62m 三点游线）、`bay_corner_sample`（单开间 + 45° 外转角近景打样）、`palette_sheet`（从当前 `client.jar`/资源包/模组图集实时拼接的色系×明度可视化色卡）、`ref_compare`（参考图同机位并排对照 + 可调透明度叠加 + 地标偏移与左右镜像检测）、`turnaround`（四向环视+剖切）、`interior_rooms`（室内自动取景）、`render_block_states`（模组方块状态预检）、支持透明底抠图与异步 60fps 环绕/生长延时 MP4 视频导出（**导出 MP4 需本机已安装 `ffmpeg`**，Windows 可执行 `winget install Gyan.FFmpeg`，macOS `brew install ffmpeg`，Linux `sudo apt install ffmpeg`，运行 `ouranix doctor` 可一键检测）。
 
+### 7.4 维度、自定义天空与附加雾（仅 GPU 渲染）
+- **维度 `dimension`**：`overworld`（默认，渲染与以往逐字节一致）、`nether`、`end`，改变天空、雾与光照氛围，不改变地形或方块。`sky_preset` 指定内置或已保存的天空预设名（小写字母、数字、`_`、`-`，最长 40 字符），优先于 `dimension`。
+- **自定义天空**：Studio 顶栏「天空」面板可编辑天顶/地平线/地面/雾色/太阳色/环境光、雾浓度、星星、云量、光照强度，并保存为 `<数据目录>/sky_presets/<名称>.json`。渲染工坊直接使用面板里的当前值，无需先保存；保存后才能被 MCP 的 `sky_preset` 按名称引用。
+- **天空图片**：面板「天空图片」上传 2:1 等距柱状全景图（PNG/JPEG，最大 4096x2048、16 MiB，存储时缩小到 2048x1024），需先填写预设名称；图片存为 `sky_presets/img/<名称>.png`，替换渐变天空。中心为东（+X），左四分之一为北（-Z）。图片须是你自己的文件，仓库不附带任何第三方全景图。
+- **附加雾 `extra_fog`**（0 到 1，默认 0）：在预设（或主世界）原有距离雾之上再叠加一层指数雾，雾色与预设雾色相同，有无天空图片均可用；Studio 视口使用同一公式。1.0 为浓雾（约 43 格外只剩 5% 可见度），0.2 到 0.4 为薄雾；0 或省略时渲染与未使用此选项完全一致。预设 JSON 中以可选字段 `fog.extra` 保存（为 0 时不写出）。请求里的 `extra_fog` 覆盖预设的 `fog.extra`。
+- **作用范围**：`dimension`、`sky_preset`、`extra_fog` 作用于 `ouranix_capture_camera` 的单视角截图，以及 `turnaround`、`closeups`、`multiscale`、`ortho_elevations`、`ref_compare`、`walkthrough_3pt`、`bay_corner_sample` 与 `studio_*` 预设。
+- **`--no-gpu` 的限制**：纯 CPU 光追（`--no-gpu` 或 GPU 初始化失败时的回退）**忽略**天空预设、维度、天空图片和附加雾，始终按主世界天空渲染；单视角截图的响应里会带 `sky_note` 提示此情况，不会报错。
+
 ---
 
 ## 8. 导入 / 导出格式与进游戏对照表
@@ -498,7 +506,7 @@ ouranix serve --port 7870 --tcp-port 7871
 ```bash
 ouranix serve --port 7860 --no-gpu
 ```
-引擎自动切换为多核纯 CPU Rayon 渲染与地形计算，全部功能完整可用。
+引擎自动切换为多核纯 CPU Rayon 渲染与地形计算，主要功能完整可用（天空预设、维度、天空图片与附加雾仅 GPU 渲染支持，CPU 模式下会被忽略，见 7.4）。
 
 **Q3. AI 擅自加了我没提到的季节、朝向或地形起伏，如何关掉？**  
 这是默认开启的 45% 词块微扰（`perturb_prompt`）在发挥作用。在 Ouranix Studio 左侧点 `🎲` 切为 **关闭 0%**，或在提示词中写明「关闭提示词微扰 / `perturb_prompt=false`」即可 100% 字面直通。

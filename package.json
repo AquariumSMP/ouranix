@@ -17,7 +17,8 @@
     "test:web": "node --test scripts/web.test.mjs",
     "build": "pnpm run build:web && cargo build --release --locked --bin ouranix",
     "build:debug": "pnpm run build:web && cargo build --locked --bin ouranix",
-    "check": "pnpm run typecheck && cargo check --locked --tests"
+    "check": "pnpm run typecheck && cargo check --locked --tests",
+    "test:i18n": "node --test scripts/i18n.test.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0",

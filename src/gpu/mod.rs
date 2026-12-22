@@ -99,6 +99,33 @@ pub struct RenderSettings {
     pub transparent_bg: bool,
     /// Dimension / custom sky (None = legacy overworld sky, byte-identical output). GPU renderer only.
     pub sky: Option<crate::sky_presets::SkyPreset>,
+    /// Extra exponential fog 0..1 added on top of the preset (or legacy) fog; `None` uses the preset's `fog.extra`.
+    pub extra_fog: Option<f32>,
+}
+
+/// Sky / extra-fog choice applied to every GPU render made on this thread inside [`with_sky_override`].
+#[derive(Clone, Default)]
+pub struct SkyOverride {
+    pub sky: Option<crate::sky_presets::SkyPreset>,
+    pub extra_fog: Option<f32>,
+}
+
+thread_local! {
+    static SKY_OVERRIDE: std::cell::RefCell<Option<SkyOverride>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` with a sky override that fills in `sky` / `extra_fog` for renders whose settings leave them unset.
+/// shortcut: a thread-local instead of threading a parameter through every contact-sheet function;
+/// never hold it across an `.await`, and move to an explicit parameter if sheets ever render on worker threads.
+pub fn with_sky_override<R>(ov: &SkyOverride, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<SkyOverride>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SKY_OVERRIDE.with(|c| *c.borrow_mut() = self.0.take());
+        }
+    }
+    let _reset = Reset(SKY_OVERRIDE.with(|c| c.borrow_mut().replace(ov.clone())));
+    f()
 }
 
 impl Default for RenderSettings {
@@ -128,6 +155,7 @@ impl RenderSettings {
             vanilla: false,
             transparent_bg: false,
             sky: None,
+            extra_fog: None,
         }
     }
 
@@ -151,6 +179,7 @@ impl RenderSettings {
             vanilla: true,
             transparent_bg: false,
             sky: None,
+            extra_fog: None,
         }
     }
 
@@ -174,6 +203,7 @@ impl RenderSettings {
             vanilla: false,
             transparent_bg: false,
             sky: None,
+            extra_fog: None,
         }
     }
 }
@@ -206,6 +236,7 @@ struct RaycastUniforms {
     sky3: [f32; 4],
     sky4: [f32; 4],
     sky5: [f32; 4],
+    sky6: [f32; 4], // panorama: width, height, enabled (0/1), extra fog exp2 density (1/blocks)
 }
 
 #[repr(C)]
@@ -652,6 +683,7 @@ fn try_create_gpu_engine(assets_dir: &Path) -> Option<GpuEngine> {
             bgl_entry(4, wgpu::BufferBindingType::Storage { read_only: true }), // atlas
             bgl_entry(5, wgpu::BufferBindingType::Storage { read_only: false }), // output_rgba
             bgl_entry(6, wgpu::BufferBindingType::Storage { read_only: true }), // custom_boxes (baked 3D mod models)
+            bgl_entry(7, wgpu::BufferBindingType::Storage { read_only: true }), // sky_img (panorama, 1 dummy px if none)
         ],
     });
     let raycast_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1254,7 +1286,18 @@ pub fn gpu_render_camera_rgba_ex(
     let h = height.clamp(120, 2160);
     let max_dist = max_dist.clamp(64.0, 16000.0);
 
+    let overridden: RenderSettings;
+    let settings = match SKY_OVERRIDE.with(|c| c.borrow().clone()) {
+        Some(ov) if settings.sky.is_none() && settings.extra_fog.is_none() => {
+            overridden = RenderSettings { sky: ov.sky, extra_fog: ov.extra_fog, ..settings.clone() };
+            &overridden
+        }
+        _ => settings,
+    };
     let sky = settings.sky.as_ref();
+    let extra_fog = crate::sky_presets::extra_fog_k(
+        settings.extra_fog.or_else(|| sky.map(|p| p.fog.extra)).unwrap_or(0.0),
+    );
     // A sky preset replaces the day/night palettes in the shader; mode 3 only picks the strong point-light boost.
     let time_mode: i32 = if sky.is_some() {
         3
@@ -1325,6 +1368,20 @@ pub fn gpu_render_camera_rgba_ex(
             [a[0], a[1], a[2], p.light_scale],
         ]
     });
+
+    let sky_image = sky.and_then(|p| p.image_data.as_deref());
+    let (sky_img_px, sky6): (&[u32], [f32; 4]) = match sky_image {
+        Some(i) if !i.pixels.is_empty() => (&i.pixels, [i.width as f32, i.height as f32, 1.0, 0.0]),
+        _ => (&[0u32], [1.0, 1.0, 0.0, 0.0]),
+    };
+    let sky6 = [sky6[0], sky6[1], sky6[2], extra_fog];
+    let sky_img_buf = eng
+        .device
+        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Ouranix Sky Panorama"),
+            contents: bytemuck::cast_slice(sky_img_px),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
 
     let aspect = w as f32 / h as f32;
     let (half_h, half_w) = if fov_deg < 0.0 {
@@ -1500,6 +1557,7 @@ pub fn gpu_render_camera_rgba_ex(
                 sky3: sky_u[3],
                 sky4: sky_u[4],
                 sky5: sky_u[5],
+                sky6,
             };
             let uniform_buf = eng
                 .device
@@ -1539,6 +1597,10 @@ pub fn gpu_render_camera_rgba_ex(
                     wgpu::BindGroupEntry {
                         binding: 6,
                         resource: cache.custom_boxes_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: sky_img_buf.as_entire_binding(),
                     },
                 ],
             });

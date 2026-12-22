@@ -1,11 +1,11 @@
 "use strict";
 /**
- * Ouranix Studio & Ore UI Manual — Bilingual Live i18n Runtime (zh-CN / English).
+ * Ouranix Studio & Ore UI Manual — Trilingual Live i18n Runtime (zh-CN / English / Spanish).
  *
  * Features:
- * - Zero-FOUC synchronous dictionary loaded via external `/js/i18n_en.js` (strict CSP compliant).
- * - Resolution precedence: `?lang=en|zh` query param -> `localStorage.ouranix_lang` -> `navigator.language`.
- * - Lossless live `中文 ⇄ EN` switching without page reload via WeakMap original-text/attr caches.
+ * - Zero-FOUC synchronous dictionaries loaded via external `/js/i18n_en.js` and `/js/i18n_es.js` (strict CSP compliant).
+ * - Resolution precedence: `?lang=en|zh|es` query param -> `localStorage.ouranix_lang` -> `navigator.language`.
+ * - Lossless live `中文 / English / Español` switching without page reload via WeakMap original-text/attr caches.
  * - Guarded microtask-batched MutationObserver so dynamic modals, WebSocket logs, toasts,
  *   Decision Tray cards, Parts & History panel, and Manual tabs translate automatically.
  */
@@ -19,6 +19,7 @@
     const origAttrMap = new WeakMap();
     let origDocTitle = null;
     let currentLang = 'zh';
+    let compiledFor = null;
     let compiledExact = null;
     let compiledNormExact = null;
     let compiledPatterns = null;
@@ -34,6 +35,8 @@
             return null;
         if (s === 'en' || s.startsWith('en-') || s.startsWith('en_'))
             return 'en';
+        if (s === 'es' || s.startsWith('es-') || s.startsWith('es_'))
+            return 'es';
         if (s === 'zh' || s.startsWith('zh-') || s.startsWith('zh_'))
             return 'zh';
         return null;
@@ -75,12 +78,16 @@
         return str.replace(/\s+/g, ' ').trim();
     }
     function ensureCompiled() {
-        if (compiledExact !== null)
+        // The dictionary follows the active language, so a live switch recompiles it.
+        if (compiledExact !== null && compiledFor === currentLang)
             return;
+        compiledFor = currentLang;
         compiledExact = new Map();
         compiledNormExact = new Map();
         compiledPatterns = [];
-        const dict = window.__OURANIX_I18N_EN__;
+        const dict = currentLang === 'es' && window.__OURANIX_I18N_ES__
+            ? window.__OURANIX_I18N_ES__
+            : window.__OURANIX_I18N_EN__;
         if (!dict || typeof dict !== 'object')
             return;
         if (dict.exact && typeof dict.exact === 'object') {
@@ -236,7 +243,7 @@
                 return out.join('\n');
         }
         // Clause-level fallback for dynamically joined UI breadcrumbs/labels.
-        const seps = [' · ', ' ｜ ', ' | ', ' — ', '；', ' / ', '：', ': '];
+        const seps = [' · ', ' ｜ ', ' | ', ' — ', ' + ', '；', ' / ', '：', ': '];
         for (const sep of seps) {
             if (!core.includes(sep))
                 continue;
@@ -436,29 +443,22 @@
             cur = walker.nextNode();
         }
     }
+    const HTML_LANG = { zh: 'zh-CN', en: 'en', es: 'es' };
     function updateDocumentMeta(lang) {
-        document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+        document.documentElement.lang = HTML_LANG[lang];
         document.documentElement.dataset.lang = lang;
         if (origDocTitle === null) {
             origDocTitle = document.title;
         }
-        if (lang === 'en') {
+        if (lang !== 'zh') {
             document.title = translateText(origDocTitle);
         }
         else if (origDocTitle !== null) {
             document.title = origDocTitle;
         }
-        const toggleText = document.getElementById('btnLangToggleText');
-        if (toggleText) {
-            toggleText.textContent = lang === 'en' ? '中文' : 'EN';
-        }
-        const toggleBtn = document.getElementById('btnLangToggle');
-        if (toggleBtn) {
-            toggleBtn.setAttribute('title', lang === 'en'
-                ? 'Switch interface language to Simplified Chinese (简体中文)'
-                : '切换界面语言为英文 (Switch UI to English)');
-            toggleBtn.setAttribute('aria-label', lang === 'en' ? 'Switch to Chinese' : 'Switch to English');
-        }
+        const sel = document.getElementById('langSel');
+        if (sel && sel.value !== lang)
+            sel.value = lang;
     }
     function applyFullDocument(lang) {
         isApplying = true;
@@ -476,7 +476,7 @@
     }
     function flushPending() {
         flushScheduled = false;
-        if (currentLang !== 'en' || pendingNodes.size === 0) {
+        if (currentLang === 'zh' || pendingNodes.size === 0) {
             pendingNodes.clear();
             return;
         }
@@ -488,7 +488,7 @@
                 const node = batch[i];
                 if (!node || !node.isConnected)
                     continue;
-                processSubtree(node, 'en');
+                processSubtree(node, currentLang);
             }
         }
         finally {
@@ -498,7 +498,7 @@
         }
     }
     function schedulePending(node) {
-        if (!node || currentLang !== 'en')
+        if (!node || currentLang === 'zh')
             return;
         pendingNodes.add(node);
         if (!flushScheduled) {
@@ -510,7 +510,7 @@
         if (observer || typeof MutationObserver === 'undefined' || !document.body)
             return;
         observer = new MutationObserver((records) => {
-            if (isApplying || currentLang !== 'en')
+            if (isApplying || currentLang === 'zh')
                 return;
             for (let i = 0; i < records.length; i += 1) {
                 const rec = records[i];
@@ -577,8 +577,11 @@
     function toggleStudioLanguage() {
         return setLang(currentLang === 'en' ? 'zh' : 'en');
     }
+    function setStudioLanguage(value) {
+        return setLang(typeof value === 'string' ? value : null);
+    }
     function t(text) {
-        if (currentLang !== 'en')
+        if (currentLang === 'zh')
             return text;
         return translateText(text);
     }
@@ -594,6 +597,7 @@
         if (window.OuranixUI && typeof window.OuranixUI.registerActions === 'function') {
             window.OuranixUI.registerActions({
                 toggleStudioLanguage,
+                setStudioLanguage,
             });
         }
     }

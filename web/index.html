@@ -383,6 +383,7 @@
     </div>
     <div class="sky-sliders">
       <label>雾浓度<input type="range" id="skyFogDen" min="0" max="8" step="0.1" /></label>
+      <label title="在预设雾之上叠加指数雾（同雾色）：0 无，0.2-0.4 薄雾，1 浓雾">附加雾<input type="range" id="skyExtraFog" min="0" max="1" step="0.05" value="0" /></label>
       <label>星星<input type="range" id="skyStars" min="0" max="1" step="0.05" /></label>
       <label>云量<input type="range" id="skyClouds" min="0" max="1" step="0.05" /></label>
       <label>光照强度<input type="range" id="skyLight" min="0" max="3" step="0.05" /></label>
@@ -392,14 +393,20 @@
       <label><input type="checkbox" id="skyMoonOn" /> 月亮</label>
     </div>
     <div class="sky-row">
-      <input class="import-sel" id="skyName" type="text" maxlength="40" spellcheck="false" placeholder="小写字母、数字、_ 或 -" aria-label="预设名称" />
+      <button class="btn" id="btnSkyImage" data-click="pickSkyImage">天空图片</button>
+      <button class="btn" id="btnSkyImageClear" data-click="clearSkyImage">清除图片</button>
+      <input type="file" id="skyImageFile" accept=".png,.jpg,.jpeg,image/png,image/jpeg" hidden />
+    </div>
+    <div class="sky-row sky-hint">全景图 2:1（等距柱状），最大 4096x2048；中心为东（+X），左四分之一为北（-Z）</div>
+    <div class="sky-row">
+      <input class="import-sel sky-name" id="skyName" type="text" maxlength="40" spellcheck="false" placeholder="小写字母、数字、_ 或 -" aria-label="预设名称" />
       <button class="btn" id="btnSkySave" data-click="saveSkyPreset">保存</button>
       <button class="btn" id="btnSkyDelete" data-click="deleteSkyPreset">删除</button>
     </div>
   </section>
 
   <div class="cluster">
-    <button class="btn" id="btnLangToggle" data-i18n-skip="1" title="切换界面语言为英文 (Switch UI to English)" aria-label="Switch to English" data-click="toggleStudioLanguage"><svg class="ui-ico" aria-hidden="true"><use href="#ico-globe"/></svg> <span id="btnLangToggleText">EN</span></button>
+    <select class="ver-select" id="langSel" data-i18n-skip="1" title="界面语言 / Interface language / Idioma de la interfaz" aria-label="Interface language / Idioma / 语言" data-change="setStudioLanguage" data-change-args="[&quot;$value&quot;]"><option value="zh">中文</option><option value="en">English</option><option value="es">Español</option></select>
     <button class="btn icon-btn" id="btnManual" title="打开内嵌 Ore UI 使用手册（51 工具速查 / 提示词避坑 / 常用参数）" data-click="openUrl" data-click-args="[&quot;/manual&quot;,&quot;_blank&quot;]" aria-label="使用手册"><svg class="ui-ico" aria-hidden="true"><use href="#ico-book"/></svg></button>
     <button class="btn cinema" id="btnStudio" title="GPU 离线渲染工坊：晴雨雪/萤火虫 · 物理景深 · HDR辉光 · 关键帧运镜 · 竖屏+阶段字幕+BGM混流" data-click="openStudioModal" aria-label="渲染工坊"><svg class="ui-ico" aria-hidden="true"><use href="#ico-clapper"/></svg><span class="top-label">渲染工坊</span></button>
     <button class="btn icon-btn" id="btnSave" title="保存当前工作流快照" data-click="saveCurrentWorkflow" aria-label="保存当前工作流"><svg class="ui-ico" aria-hidden="true"><use href="#ico-save"/></svg></button>
@@ -2288,6 +2295,7 @@
 <script type="importmap">{"imports":{"three":"/vendor/three.module.min.js","three/addons/controls/OrbitControls.js":"/vendor/OrbitControls.js"}}</script>
 <script defer src="/js/ui_bindings.js"></script>
 <script defer src="/js/i18n_en.js"></script>
+<script defer src="/js/i18n_es.js"></script>
 <script defer src="/js/i18n.js"></script>
 <script type="module" src="/js/studio.js"></script>
 </body>

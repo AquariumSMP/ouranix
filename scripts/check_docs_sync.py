@@ -334,7 +334,7 @@ def check_manuals_and_brand_hygiene(errors: list[str]) -> None:
 
     # Enforce zero raw OS emojis in Ouranix Studio & Manual web UI (use bespoke SVG icons instead)
     ui_emoji_re = re.compile(r"[\U0001F300-\U0001FAFF\u2328\u23F3\u2600-\u26FF\u2702\u2705\u270F\u2728\u2744\u274C\u2753\u27A1]")
-    for ui_rel in ("web/index.html", "web/js/studio.js", "web/js/i18n.js", "web/js/i18n_en.js", "web/js/client_jar_modal.js", "web/js/parts_history_panel.js", "web/manual.html", "web/js/manual.js"):
+    for ui_rel in ("web/index.html", "web/js/studio.js", "web/js/i18n.js", "web/js/i18n_en.js", "web/js/i18n_es.js", "web/js/client_jar_modal.js", "web/js/parts_history_panel.js", "web/manual.html", "web/js/manual.js"):
         utxt = (ROOT / ui_rel).read_text(encoding="utf-8", errors="ignore")
         found_em = sorted(set(ui_emoji_re.findall(utxt)))
         if found_em:
@@ -593,6 +593,7 @@ def check_web_i18n_sync(errors: list[str]) -> None:
     import html.parser
 
     cjk_re = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+    ui_emoji_re = re.compile(r"[\U0001F300-\U0001FAFF\u2328\u23F3\u2600-\u26FF\u2702\u2705\u270F\u2728\u2744\u274C\u2753\u27A1]")
     rt_path = ROOT / "web" / "js" / "i18n.js"
     dict_path = ROOT / "web" / "js" / "i18n_en.js"
     if not rt_path.is_file() or not dict_path.is_file():
@@ -631,6 +632,46 @@ def check_web_i18n_sync(errors: list[str]) -> None:
             compiled_pats.append(re.compile(entry[0]))
         except re.error as exc:
             errors.append(f"Invalid regex in web/js/i18n_en.js pattern #{idx}: {exc}")
+
+    # The Spanish dictionary must mirror the English one: same exact keys, same pattern sources, same {N} placeholders.
+    es_path = ROOT / "web" / "js" / "i18n_es.js"
+    if not es_path.is_file():
+        errors.append("Missing web/js/i18n_es.js")
+    else:
+        m_es = re.search(r"window\.__OURANIX_I18N_ES__\s*=\s*(\{[\s\S]*\})\s*;\s*$", es_path.read_text(encoding="utf-8"))
+        try:
+            es_payload = json.loads(m_es.group(1)) if m_es else None
+        except Exception as exc:
+            es_payload = None
+            errors.append(f"Invalid JSON in web/js/i18n_es.js: {exc}")
+        if not isinstance(es_payload, dict):
+            errors.append("Could not parse window.__OURANIX_I18N_ES__ JSON object from web/js/i18n_es.js")
+        else:
+            es_exact = es_payload.get("exact")
+            es_pats = es_payload.get("patterns")
+            if not isinstance(es_exact, dict) or not isinstance(es_pats, list):
+                errors.append("web/js/i18n_es.js missing expected exact/patterns dictionaries")
+            else:
+                placeholders = lambda text: sorted(re.findall(r"\{\d+\}", text))
+                missing_keys = [k for k in exact if k not in es_exact]
+                extra_keys = [k for k in es_exact if k not in exact]
+                if missing_keys or extra_keys:
+                    errors.append(f"web/js/i18n_es.js exact keys differ from i18n_en.js (missing {len(missing_keys)}, extra {len(extra_keys)}; e.g. {(missing_keys + extra_keys)[:3]})")
+                bad_vals = [k for k, v in es_exact.items() if not isinstance(v, str) or cjk_re.search(v) or ui_emoji_re.search(v)]
+                if bad_vals:
+                    errors.append(f"web/js/i18n_es.js has {len(bad_vals)} ES values that are not strings or contain CJK/emoji (e.g. {bad_vals[:3]})")
+                if len(es_pats) != len(patterns):
+                    errors.append(f"web/js/i18n_es.js has {len(es_pats)} patterns, expected {len(patterns)}")
+                for idx, (en_p, es_p) in enumerate(zip(patterns, es_pats)):
+                    if not (isinstance(es_p, list) and len(es_p) >= 2 and all(isinstance(x, str) for x in es_p[:2])):
+                        errors.append(f"Malformed pattern entry #{idx} in web/js/i18n_es.js")
+                        continue
+                    if es_p[0] != en_p[0]:
+                        errors.append(f"web/js/i18n_es.js pattern #{idx} regex differs from i18n_en.js")
+                    if placeholders(es_p[1]) != placeholders(en_p[1]):
+                        errors.append(f"web/js/i18n_es.js pattern #{idx} placeholders {placeholders(es_p[1])} differ from EN {placeholders(en_p[1])}")
+                    if cjk_re.search(es_p[1]) or ui_emoji_re.search(es_p[1]):
+                        errors.append(f"web/js/i18n_es.js pattern #{idx} replacement contains CJK/emoji: {es_p[1]!r}")
 
     class HtmlCjkScanner(html.parser.HTMLParser):
         def __init__(self) -> None:

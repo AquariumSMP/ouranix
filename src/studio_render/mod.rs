@@ -109,19 +109,26 @@ pub struct StudioRenderRequest {
     /// Name of a built-in or saved sky preset (overrides `dimension`).
     #[serde(default)]
     pub sky_preset: Option<String>,
+    /// Extra exponential fog 0..1 added on top of the sky preset fog (default: the preset's `fog.extra`, else 0).
+    #[serde(default)]
+    pub extra_fog: Option<f32>,
+    /// Unsaved sky preset from the Studio panel; takes precedence over `dimension` / `sky_preset`.
+    #[serde(default)]
+    pub sky_custom: Option<crate::sky_presets::SkyPreset>,
     /// Filled by the entry points from `dimension` / `sky_preset` via `sky_presets::resolve`; never read from JSON.
     #[serde(skip)]
     pub sky: Option<crate::sky_presets::SkyPreset>,
 }
 
 impl StudioRenderRequest {
-    /// Validate `dimension` / `sky_preset` and store the resolved preset; call before rendering.
+    /// Validate `dimension` / `sky_preset` / `sky_custom` and store the resolved preset; call before rendering.
     pub fn resolve_sky(&mut self, exports_dir: &Path) -> Result<(), String> {
-        self.sky = crate::sky_presets::resolve(
-            &crate::sky_presets::dir_for(exports_dir),
-            self.dimension.as_deref(),
-            self.sky_preset.as_deref(),
-        )?;
+        let dir = crate::sky_presets::dir_for(exports_dir);
+        self.sky = match self.sky_custom.take() {
+            Some(p) => Some(crate::sky_presets::resolve_custom(&dir, p)?),
+            None => crate::sky_presets::resolve(&dir, self.dimension.as_deref(), self.sky_preset.as_deref())?,
+        };
+        self.extra_fog = self.extra_fog.map(crate::sky_presets::clean_extra_fog);
         Ok(())
     }
 }
@@ -204,6 +211,8 @@ impl Default for StudioRenderRequest {
             name: None,
             dimension: None,
             sky_preset: None,
+            extra_fog: None,
+            sky_custom: None,
             sky: None,
         }
     }
@@ -457,6 +466,7 @@ fn build_render_settings(
     };
     cfg.ssaa = req.ssaa.unwrap_or(default_ssaa).clamp(1, 2);
     cfg.sky = req.sky.clone();
+    cfg.extra_fog = req.extra_fog;
     cfg.time_sec = time_sec;
     cfg.fog_density = if is_vanilla {
         0.0

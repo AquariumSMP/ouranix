@@ -187,11 +187,14 @@ pub(super) async fn handle_inspect_preset(ctx: InspectPresetCtx<'_>) -> Result<V
             .unwrap_or("vanilla")
             .trim()
             .to_ascii_lowercase();
-        let render_cfg = match quality_s.as_str() {
+        let mut render_cfg = match quality_s.as_str() {
             "cinematic" => crate::gpu::RenderSettings::cinematic(),
             "standard" => crate::gpu::RenderSettings::standard(),
             _ => crate::gpu::RenderSettings::vanilla(),
         };
+        let sky_ov = super::sky_override_from_args(&state, args)?;
+        render_cfg.sky = sky_ov.sky;
+        render_cfg.extra_fog = sky_ov.extra_fog;
         let ref_view_name = args
             .get("ref_view")
             .and_then(|v| v.as_str())
@@ -318,6 +321,7 @@ pub(super) async fn handle_inspect_preset(ctx: InspectPresetCtx<'_>) -> Result<V
             }
         });
 
+    let sky_ov = super::sky_override_from_args(&state, args)?;
     let (png_bytes, mut meta) = {
         let w = wf.world.read();
         let b = user_bounds
@@ -334,16 +338,18 @@ pub(super) async fn handle_inspect_preset(ctx: InspectPresetCtx<'_>) -> Result<V
             } else {
                 420
             };
-            try_render_walkthrough_3pt_png(
-                &w,
-                b,
-                front_axis,
-                walk_start,
-                eff_w,
-                eff_h,
-                time_of_day,
-                quality_s,
-            )?
+            crate::gpu::with_sky_override(&sky_ov, || {
+                try_render_walkthrough_3pt_png(
+                    &w,
+                    b,
+                    front_axis,
+                    walk_start,
+                    eff_w,
+                    eff_h,
+                    time_of_day,
+                    quality_s,
+                )
+            })?
         } else {
             let eff_w = if args.get("width").is_some() {
                 width
@@ -355,15 +361,17 @@ pub(super) async fn handle_inspect_preset(ctx: InspectPresetCtx<'_>) -> Result<V
             } else {
                 512
             };
-            try_render_bay_corner_sample_png(
-                &w,
-                b,
-                front_axis,
-                eff_w,
-                eff_h,
-                time_of_day,
-                quality_s,
-            )?
+            crate::gpu::with_sky_override(&sky_ov, || {
+                try_render_bay_corner_sample_png(
+                    &w,
+                    b,
+                    front_axis,
+                    eff_w,
+                    eff_h,
+                    time_of_day,
+                    quality_s,
+                )
+            })?
         }
     };
     meta["world_id"] = json!(wf.id);

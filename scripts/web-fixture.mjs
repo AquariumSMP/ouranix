@@ -41,7 +41,7 @@ export async function startFixture() {
     });
   } catch (error) { await close(); throw error; }
 
-  async function open(t, { manual = false, warnings = false, ...options } = {}) {
+  async function open(t, { manual = false, warnings = false, search = '', ...options } = {}) {
     // Default to reduced motion so CSS reveal animations do not race Playwright stability checks under SwiftShader; pass reducedMotion: 'no-preference' when explicitly testing motion.
     const context = await browser.newContext({ deviceScaleFactor: 0.5, reducedMotion: 'reduce', ...options, serviceWorkers: 'block', offline: true });
     const problems = [];
@@ -87,7 +87,7 @@ export async function startFixture() {
       problems.push(`${req.method()} ${url.href}`);
       return route.abort('blockedbyclient');
     });
-    const response = await page.goto(manual ? `${local}manual.html` : origin, { waitUntil: 'load' });
+    const response = await page.goto(manual ? `${local}manual.html${search}` : origin + search, { waitUntil: 'load' });
     if (!manual) assert.equal(await response.headerValue('content-security-policy'), csp);
     return page;
   }

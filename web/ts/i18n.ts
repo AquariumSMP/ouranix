@@ -1,10 +1,10 @@
 /**
- * Ouranix Studio & Ore UI Manual — Bilingual Live i18n Runtime (zh-CN / English).
+ * Ouranix Studio & Ore UI Manual — Trilingual Live i18n Runtime (zh-CN / English / Spanish).
  *
  * Features:
- * - Zero-FOUC synchronous dictionary loaded via external `/js/i18n_en.js` (strict CSP compliant).
- * - Resolution precedence: `?lang=en|zh` query param -> `localStorage.ouranix_lang` -> `navigator.language`.
- * - Lossless live `中文 ⇄ EN` switching without page reload via WeakMap original-text/attr caches.
+ * - Zero-FOUC synchronous dictionaries loaded via external `/js/i18n_en.js` and `/js/i18n_es.js` (strict CSP compliant).
+ * - Resolution precedence: `?lang=en|zh|es` query param -> `localStorage.ouranix_lang` -> `navigator.language`.
+ * - Lossless live `中文 / English / Español` switching without page reload via WeakMap original-text/attr caches.
  * - Guarded microtask-batched MutationObserver so dynamic modals, WebSocket logs, toasts,
  *   Decision Tray cards, Parts & History panel, and Manual tabs translate automatically.
  */
@@ -31,6 +31,7 @@
   let origDocTitle: string | null = null;
 
   let currentLang: OuranixLang = 'zh';
+  let compiledFor: OuranixLang | null = null;
   let compiledExact: Map<string, string> | null = null;
   let compiledNormExact: Map<string, string> | null = null;
   let compiledPatterns: CompiledPattern[] | null = null;
@@ -44,6 +45,7 @@
     const s = raw.trim().toLowerCase();
     if (!s) return null;
     if (s === 'en' || s.startsWith('en-') || s.startsWith('en_')) return 'en';
+    if (s === 'es' || s.startsWith('es-') || s.startsWith('es_')) return 'es';
     if (s === 'zh' || s.startsWith('zh-') || s.startsWith('zh_')) return 'zh';
     return null;
   }
@@ -82,12 +84,16 @@
   }
 
   function ensureCompiled(): void {
-    if (compiledExact !== null) return;
+    // The dictionary follows the active language, so a live switch recompiles it.
+    if (compiledExact !== null && compiledFor === currentLang) return;
+    compiledFor = currentLang;
     compiledExact = new Map<string, string>();
     compiledNormExact = new Map<string, string>();
     compiledPatterns = [];
 
-    const dict = window.__OURANIX_I18N_EN__;
+    const dict = currentLang === 'es' && window.__OURANIX_I18N_ES__
+      ? window.__OURANIX_I18N_ES__
+      : window.__OURANIX_I18N_EN__;
     if (!dict || typeof dict !== 'object') return;
 
     if (dict.exact && typeof dict.exact === 'object') {
@@ -238,7 +244,7 @@
     }
 
     // Clause-level fallback for dynamically joined UI breadcrumbs/labels.
-    const seps = [' · ', ' ｜ ', ' | ', ' — ', '；', ' / ', '：', ': '];
+    const seps = [' · ', ' ｜ ', ' | ', ' — ', ' + ', '；', ' / ', '：', ': '];
     for (const sep of seps) {
       if (!core.includes(sep)) continue;
       const parts = core.split(sep);
@@ -434,36 +440,23 @@
     }
   }
 
+  const HTML_LANG: Record<OuranixLang, string> = { zh: 'zh-CN', en: 'en', es: 'es' };
+
   function updateDocumentMeta(lang: OuranixLang): void {
-    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+    document.documentElement.lang = HTML_LANG[lang];
     document.documentElement.dataset.lang = lang;
 
     if (origDocTitle === null) {
       origDocTitle = document.title;
     }
-    if (lang === 'en') {
+    if (lang !== 'zh') {
       document.title = translateText(origDocTitle);
     } else if (origDocTitle !== null) {
       document.title = origDocTitle;
     }
 
-    const toggleText = document.getElementById('btnLangToggleText');
-    if (toggleText) {
-      toggleText.textContent = lang === 'en' ? '中文' : 'EN';
-    }
-    const toggleBtn = document.getElementById('btnLangToggle');
-    if (toggleBtn) {
-      toggleBtn.setAttribute(
-        'title',
-        lang === 'en'
-          ? 'Switch interface language to Simplified Chinese (简体中文)'
-          : '切换界面语言为英文 (Switch UI to English)'
-      );
-      toggleBtn.setAttribute(
-        'aria-label',
-        lang === 'en' ? 'Switch to Chinese' : 'Switch to English'
-      );
-    }
+    const sel = document.getElementById('langSel') as HTMLSelectElement | null;
+    if (sel && sel.value !== lang) sel.value = lang;
   }
 
   function applyFullDocument(lang: OuranixLang): void {
@@ -481,7 +474,7 @@
 
   function flushPending(): void {
     flushScheduled = false;
-    if (currentLang !== 'en' || pendingNodes.size === 0) {
+    if (currentLang === 'zh' || pendingNodes.size === 0) {
       pendingNodes.clear();
       return;
     }
@@ -492,7 +485,7 @@
       for (let i = 0; i < batch.length; i += 1) {
         const node = batch[i];
         if (!node || !node.isConnected) continue;
-        processSubtree(node, 'en');
+        processSubtree(node, currentLang);
       }
     } finally {
       if (observer) observer.takeRecords();
@@ -501,7 +494,7 @@
   }
 
   function schedulePending(node: Node | null): void {
-    if (!node || currentLang !== 'en') return;
+    if (!node || currentLang === 'zh') return;
     pendingNodes.add(node);
     if (!flushScheduled) {
       flushScheduled = true;
@@ -512,7 +505,7 @@
   function ensureObserver(): void {
     if (observer || typeof MutationObserver === 'undefined' || !document.body) return;
     observer = new MutationObserver((records) => {
-      if (isApplying || currentLang !== 'en') return;
+      if (isApplying || currentLang === 'zh') return;
       for (let i = 0; i < records.length; i += 1) {
         const rec = records[i];
         if (rec.type === 'characterData') {
@@ -580,8 +573,12 @@
     return setLang(currentLang === 'en' ? 'zh' : 'en');
   }
 
+  function setStudioLanguage(value: unknown): OuranixLang {
+    return setLang(typeof value === 'string' ? value : null);
+  }
+
   function t(text: string): string {
-    if (currentLang !== 'en') return text;
+    if (currentLang === 'zh') return text;
     return translateText(text);
   }
 
@@ -598,6 +595,7 @@
     if (window.OuranixUI && typeof window.OuranixUI.registerActions === 'function') {
       window.OuranixUI.registerActions({
         toggleStudioLanguage,
+        setStudioLanguage,
       });
     }
   }

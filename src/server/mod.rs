@@ -450,6 +450,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/studio/job/{id}", get(api_studio_job))
         .route("/api/sky_presets", get(api_sky_presets_list))
         .route(
+            "/api/sky_presets/upload_image",
+            post(api_sky_image_upload).layer(DefaultBodyLimit::max(20 * 1024 * 1024)),
+        )
+        .route("/api/sky_presets/image/{file}", get(api_sky_image_get))
+        .route(
             "/api/sky_presets/{name}",
             axum::routing::put(api_sky_preset_put).delete(api_sky_preset_delete),
         )

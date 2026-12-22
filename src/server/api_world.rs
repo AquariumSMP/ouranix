@@ -940,7 +940,7 @@ fn sky_err(msg: String) -> Response {
 pub(super) async fn api_sky_presets_list(State(st): State<Arc<AppState>>) -> Response {
     let items: Vec<Value> = crate::sky_presets::list(&crate::sky_presets::dir_for(&st.exports_dir))
         .into_iter()
-        .map(|(name, builtin, preset)| json!({ "name": name, "builtin": builtin, "preset": preset }))
+        .map(|(name, builtin, preset)| json!({ "name": name, "builtin": builtin, "preset": preset.as_ref().map(crate::sky_presets::to_json) }))
         .collect();
     Json(json!({ "ok": true, "presets": items })).into_response()
 }
@@ -956,8 +956,45 @@ pub(super) async fn api_sky_preset_put(
         Err(e) => return sky_err(format!("invalid sky preset: {e}")),
     };
     match crate::sky_presets::save(&crate::sky_presets::dir_for(&st.exports_dir), &name, &preset) {
-        Ok(()) => Json(json!({ "ok": true, "name": name, "preset": preset.sanitized() })).into_response(),
+        Ok(()) => Json(json!({ "ok": true, "name": name, "preset": crate::sky_presets::to_json(&preset) })).into_response(),
         Err(e) => sky_err(e),
+    }
+}
+
+#[derive(Deserialize, Default)]
+pub(super) struct SkyImageUploadQuery {
+    name: Option<String>,
+    filename: Option<String>,
+}
+
+/// `POST /api/sky_presets/upload_image?name=<preset>&filename=<orig.png>`: raw image body, stored as
+/// `sky_presets/img/<preset>.png` (max 4096x2048 in, 2048x1024 stored). Attach it via the preset's `image` field.
+pub(super) async fn api_sky_image_upload(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<SkyImageUploadQuery>,
+    body: Bytes,
+) -> Response {
+    let dir = crate::sky_presets::dir_for(&st.exports_dir);
+    let name = q.name.unwrap_or_default();
+    let filename = q.filename.unwrap_or_default();
+    match crate::sky_presets::store_image(&dir, &name, &filename, &body) {
+        Ok(file) => Json(json!({ "ok": true, "image": file })).into_response(),
+        Err(e) => sky_err(e),
+    }
+}
+
+/// `GET /api/sky_presets/image/{file}`: the stored panorama, for the Studio viewport.
+pub(super) async fn api_sky_image_get(
+    State(st): State<Arc<AppState>>,
+    AxumPath(file): AxumPath<String>,
+) -> Response {
+    let dir = crate::sky_presets::dir_for(&st.exports_dir);
+    let Some(path) = crate::sky_presets::image_path(&dir, &file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match fs::read(path) {
+        Ok(bytes) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "no-cache")], bytes).into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
@@ -2728,6 +2765,92 @@ mod tests {
             "Out-of-sandbox resource pack local_path must be 400: {}",
             bad_rp
         );
+
+        srv.abort();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Raw HTTP POST with a binary body (the shared `send_test_http` only takes text).
+    async fn post_bytes(addr: std::net::SocketAddr, target: &str, body: &[u8]) -> (String, Vec<u8>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let head = format!(
+            "POST {target} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        stream.write_all(body).await.unwrap();
+        let mut buf = Vec::new();
+        let _ = stream.read_to_end(&mut buf).await;
+        let text = String::from_utf8_lossy(&buf).to_string();
+        let status = text.lines().next().unwrap_or_default().to_string();
+        let payload = text.split("\r\n\r\n").nth(1).unwrap_or_default().as_bytes().to_vec();
+        (status, payload)
+    }
+
+    #[tokio::test]
+    async fn test_api_sky_image_upload_http_guards() {
+        let (st, tmp) = make_test_app_state("api_sky_upload");
+        let exports = st.exports_dir.clone();
+        let app = build_router(st);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await;
+        });
+        let rgb = image::RgbImage::from_fn(256, 128, |x, y| image::Rgb([(x % 256) as u8, (y * 2) as u8, 90]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        rgb.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let mut jpg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 85)
+            .encode_image(&rgb)
+            .unwrap();
+        assert!(jpg.starts_with(&[0xFF, 0xD8, 0xFF]));
+        let up = |name: &str, file: &str| format!("/api/sky_presets/upload_image?name={name}&filename={file}");
+        let img_dir = crate::sky_presets::dir_for(&exports).join("img");
+
+        // Rejected: text renamed to .png, a PNG renamed to .jpg, a wrong extension, bad / built-in names.
+        for (target, body) in [
+            (up("httpsky", "x.png"), b"definitely not an image".to_vec()),
+            (up("httpsky", "x.jpg"), png.clone()),
+            (up("httpsky", "x.gif"), png.clone()),
+            (up("..%2Fevil", "x.png"), png.clone()),
+            (up("Upper", "x.png"), png.clone()),
+            (up(&"a".repeat(200), "x.png"), png.clone()),
+            (up("nether", "x.png"), png.clone()),
+            ("/api/sky_presets/upload_image?filename=x.png".to_string(), png.clone()),
+        ] {
+            let (status, payload) = post_bytes(addr, &target, &body).await;
+            assert!(status.contains(" 400"), "{target}: {status} {}", String::from_utf8_lossy(&payload));
+        }
+        // Rejected: over the 16 MiB upload cap (valid PNG magic, so only the size check can stop it).
+        let mut huge = vec![0u8; 17 * 1024 * 1024];
+        huge[..4].copy_from_slice(&[0x89, b'P', b'N', b'G']);
+        let (status, payload) = post_bytes(addr, &up("httpsky", "x.png"), &huge).await;
+        assert!(status.contains(" 400"), "{status}");
+        assert!(String::from_utf8_lossy(&payload).contains("larger"), "{}", String::from_utf8_lossy(&payload));
+        assert!(!img_dir.exists(), "rejected uploads must not create files");
+        assert!(!exports.parent().unwrap().join("evil.png").exists());
+
+        // Accepted: a small PNG and a real JPEG generated by code; both are stored as <name>.png.
+        for (name, file, body) in [("httppng", "pano.png", &png), ("httpjpg", "pano.JPG", &jpg)] {
+            let (status, payload) = post_bytes(addr, &up(name, file), body).await;
+            assert!(status.contains(" 200"), "{name}: {status} {}", String::from_utf8_lossy(&payload));
+            assert!(String::from_utf8_lossy(&payload).contains(&format!("{name}.png")));
+            let stored = std::fs::read(img_dir.join(format!("{name}.png"))).unwrap();
+            assert!(stored.starts_with(&[0x89, b'P', b'N', b'G']));
+        }
+        let got = send_test_http(
+            addr,
+            &format!("GET /api/sky_presets/image/httpjpg.png HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        assert!(got.starts_with("HTTP/1.1 200"), "{}", got.lines().next().unwrap_or_default());
 
         srv.abort();
         let _ = std::fs::remove_dir_all(&tmp);

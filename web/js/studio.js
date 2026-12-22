@@ -454,6 +454,7 @@ let vanillaMode = false;
 const sharedUniforms = {
     uFogColor: { value: new THREE.Color(0x9ec7ef) },
     uFogDensity: { value: 0.00028 },
+    uFogExtraK: { value: 0 },
     uLightTint: { value: new THREE.Color(1.0, 1.0, 1.0) },
     uLightScale: { value: 1.0 },
     uSunDir: { value: new THREE.Vector3(0.35, 0.88, 0.32).normalize() },
@@ -475,6 +476,7 @@ function makeChunkMaterial(transparent, lodLevel) {
             uGridCols: { value: atlasGridCols },
             uFogColor: sharedUniforms.uFogColor,
             uFogDensity: sharedUniforms.uFogDensity,
+            uFogExtraK: sharedUniforms.uFogExtraK,
             uLightTint: sharedUniforms.uLightTint,
             uLightScale: sharedUniforms.uLightScale,
             uSunDir: sharedUniforms.uSunDir,
@@ -523,6 +525,7 @@ function makeChunkMaterial(transparent, lodLevel) {
       uniform float uGridCols;
       uniform vec3 uFogColor;
       uniform float uFogDensity;
+      uniform float uFogExtraK;
       uniform vec3 uLightTint;
       uniform float uLightScale;
       uniform vec3 uSunDir;
@@ -664,6 +667,8 @@ function makeChunkMaterial(transparent, lodLevel) {
         }
         float fogF = 1.0 - exp(-pow(vDist * uFogDensity, 2.0));
         lit = mix(lit, uFogColor, clamp(fogF, 0.0, uVanillaMode > 0.5 ? 0.55 : 0.78));
+        // Extra fog: a second, uncapped exp2 layer, exactly as the GPU raytracer adds it.
+        lit = mix(lit, uFogColor, 1.0 - exp(-pow(vDist * uFogExtraK, 2.0)));
         gl_FragColor = vec4(lit, tex.a * uOpacity);
         if (uVanillaMode < 0.5) {
           #include <tonemapping_fragment>
@@ -703,10 +708,18 @@ function lerp3(a, b, t) { return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp
 let skyPresets = [];
 let skyName = 'overworld';
 let activeSky = null;
-let skyDirty = false;
+let extraFog = 0;
 let skyBgTex = null;
+// Panorama (equirectangular) background: three.js uses u = atan2(z, x)/2pi + 0.5, the same as the GPU shader,
+// so +X (east) is the image centre and -Z (north) sits a quarter turn to its left.
+let skyImgTex = null;
+let skyImgKey = '';
+let skyImgVer = 0;
 // FogExp2 density per unit of preset fog density, eyeballed against the GPU raytracer's distance fog.
 const SKY_FOG_BASE = 0.0002;
+// Extra-fog slider (0..1) to an exp2 density per block. Same mapping as `extra_fog_k` in src/sky_presets.rs:
+// calibrated once so 1.0 is heavy fog (5% visibility at ~43 blocks) and 0.2-0.4 a light haze, matching the raytracer.
+const extraFogK = (e) => 0.04 * e * e;
 function applyTimeOfDay(hour) {
     const h = Math.max(0, Math.min(24, Number(hour)));
     let k0 = TIME_KEYS[0], k1 = TIME_KEYS[TIME_KEYS.length - 1];
@@ -724,10 +737,13 @@ function applyTimeOfDay(hour) {
     const tn = sky ? sky.ambient : lerp3(k0.tint, k1.tint, t);
     const sc = sky ? sky.light_scale : lerp(k0.scale, k1.scale, t);
     const fd = sky ? SKY_FOG_BASE * sky.fog.density : vanillaMode ? lerp(k0.fd, k1.fd, t) * 0.55 : lerp(k0.fd, k1.fd, t);
-    scene.background = sky && skyBgTex ? skyBgTex : new THREE.Color(bg[0], bg[1], bg[2]);
-    scene.fog = new THREE.FogExp2(new THREE.Color(fg[0], fg[1], fg[2]).getHex(), fd);
+    scene.background = sky && (skyImgTex ?? skyBgTex) ? (skyImgTex ?? skyBgTex) : new THREE.Color(bg[0], bg[1], bg[2]);
+    const ek = extraFogK(extraFog);
+    // exp2 fogs add in the exponent, so two layers combine as a root of the sum of squares.
+    scene.fog = new THREE.FogExp2(new THREE.Color(fg[0], fg[1], fg[2]).getHex(), Math.hypot(fd, ek));
     sharedUniforms.uFogColor.value.setRGB(fg[0], fg[1], fg[2]);
     sharedUniforms.uFogDensity.value = fd;
+    sharedUniforms.uFogExtraK.value = ek;
     sharedUniforms.uLightTint.value.setRGB(tn[0], tn[1], tn[2]);
     sharedUniforms.uLightScale.value = sc;
     // Smooth orbital sun/moon directional vector
@@ -754,9 +770,31 @@ const SKY_COLOR_FIELDS = [
 const skyHex = (c) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
 const skyRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 function skyInput(id) { return requiredElement(id, 'input'); }
+function syncSkyImage() {
+    const file = activeSky?.image ?? null;
+    const key = file ? `${file}#${skyImgVer}` : '';
+    if (key === skyImgKey)
+        return;
+    skyImgKey = key;
+    skyImgTex?.dispose();
+    skyImgTex = null;
+    if (!file)
+        return;
+    new THREE.TextureLoader().load(`/api/sky_presets/image/${encodeURIComponent(file)}?v=${skyImgVer}`, (t) => {
+        if (skyImgKey !== key) {
+            t.dispose();
+            return;
+        }
+        t.mapping = THREE.EquirectangularReflectionMapping;
+        t.colorSpace = THREE.SRGBColorSpace;
+        skyImgTex = t;
+        applyTimeOfDay(timeSlider.value);
+    });
+}
 function rebuildSkyBackground() {
     skyBgTex?.dispose();
     skyBgTex = null;
+    syncSkyImage();
     if (!activeSky)
         return;
     const cv = document.createElement('canvas');
@@ -777,13 +815,15 @@ function rebuildSkyBackground() {
 function fillSkyForm(p) {
     const q = p ?? { zenith: [0.28, 0.56, 0.92], horizon: [0.76, 0.87, 0.97], ground: [0.30, 0.34, 0.40],
         sun: { enabled: true, color: [1, 0.97, 0.86], size: 0.04 }, moon: { enabled: false }, stars: 0, clouds: 0,
-        fog: { color: [0.76, 0.87, 0.97], density: 1 }, ambient: [1, 1, 1], light_scale: 1 };
+        fog: { color: [0.76, 0.87, 0.97], density: 1, extra: 0 }, ambient: [1, 1, 1], light_scale: 1 };
     for (const [id, key] of SKY_COLOR_FIELDS)
         skyInput(id).value = skyHex(q[key]);
     skyInput('skyFog').value = skyHex(q.fog.color);
     skyInput('skySunCol').value = skyHex(q.sun.color);
     skyInput('skyAmbient').value = skyHex(q.ambient);
     skyInput('skyFogDen').value = String(q.fog.density);
+    extraFog = q.fog.extra ?? 0;
+    skyInput('skyExtraFog').value = String(extraFog);
     skyInput('skyStars').value = String(q.stars);
     skyInput('skyClouds').value = String(q.clouds);
     skyInput('skyLight').value = String(q.light_scale);
@@ -801,10 +841,10 @@ function readSkyForm() {
         moon: { enabled: skyInput('skyMoonOn').checked },
         stars: Number(skyInput('skyStars').value),
         clouds: Number(skyInput('skyClouds').value),
-        fog: { color: skyRgb(skyInput('skyFog').value), density: Number(skyInput('skyFogDen').value) },
+        fog: { color: skyRgb(skyInput('skyFog').value), density: Number(skyInput('skyFogDen').value), extra: extraFog },
         ambient: skyRgb(skyInput('skyAmbient').value),
         light_scale: Number(skyInput('skyLight').value),
-        image: null,
+        image: activeSky?.image ?? null,
     };
 }
 function syncSkySelects() {
@@ -827,7 +867,6 @@ function selectSkyPreset(name) {
         return;
     skyName = item.name;
     activeSky = item.preset ? structuredClone(item.preset) : null;
-    skyDirty = false;
     fillSkyForm(activeSky);
     skyInput('skyName').value = item.builtin ? '' : item.name;
     rebuildSkyBackground();
@@ -849,8 +888,14 @@ async function loadSkyPresets() {
 }
 function onSkyFormInput() {
     activeSky = readSkyForm();
-    skyDirty = true;
     rebuildSkyBackground();
+    applyTimeOfDay(timeSlider.value);
+}
+// Extra fog also works on the plain overworld, so it never turns the overworld into a custom preset.
+function onSkyExtraFogInput() {
+    extraFog = Number(skyInput('skyExtraFog').value);
+    if (activeSky)
+        activeSky.fog.extra = extraFog;
     applyTimeOfDay(timeSlider.value);
 }
 function toggleSkyPanel() {
@@ -859,6 +904,37 @@ function toggleSkyPanel() {
     const btn = requiredElement('btnSky', 'button');
     btn.classList.toggle('active', !panel.hidden);
     btn.setAttribute('aria-pressed', String(!panel.hidden));
+}
+function pickSkyImage() {
+    requiredElement('skyImageFile', 'input').click();
+}
+async function uploadSkyImage(file) {
+    const name = skyInput('skyName').value.trim();
+    if (!/^[a-z0-9_-]{1,40}$/.test(name) || ['overworld', 'nether', 'end'].includes(name)) {
+        showToast('请先在下方填写预设名称（小写字母、数字、_ 或 -，不能与内置预设同名），再选择天空图片', 4200);
+        return;
+    }
+    const res = await fetch(`/api/sky_presets/upload_image?name=${encodeURIComponent(name)}&filename=${encodeURIComponent(file.name)}`, {
+        method: 'POST',
+        body: file,
+    });
+    const data = (await res.json());
+    if (!res.ok || !data.image) {
+        showToast(data.error || '上传天空图片失败', 4200);
+        return;
+    }
+    skyImgVer += 1;
+    activeSky = { ...readSkyForm(), image: data.image };
+    rebuildSkyBackground();
+    applyTimeOfDay(timeSlider.value);
+    showToast('天空图片已上传：渲染会直接使用，保存预设后可长期保留', 3600);
+}
+function clearSkyImage() {
+    if (!activeSky?.image)
+        return;
+    activeSky = { ...readSkyForm(), image: null };
+    rebuildSkyBackground();
+    applyTimeOfDay(timeSlider.value);
 }
 async function saveSkyPreset() {
     const name = skyInput('skyName').value.trim();
@@ -897,6 +973,14 @@ async function deleteSkyPreset() {
 for (const id of ['skyZenith', 'skyHorizon', 'skyGround', 'skyFog', 'skySunCol', 'skyAmbient', 'skyFogDen', 'skyStars', 'skyClouds', 'skyLight', 'skySunOn', 'skyMoonOn']) {
     skyInput(id).addEventListener('input', onSkyFormInput);
 }
+skyInput('skyExtraFog').addEventListener('input', onSkyExtraFogInput);
+requiredElement('skyImageFile', 'input').addEventListener('change', (e) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file)
+        void uploadSkyImage(file);
+});
 requiredElement('skyPresetSel', 'select').addEventListener('change', (e) => selectSkyPreset(e.target.value));
 requiredElement('studioDimSel', 'select').addEventListener('change', (e) => selectSkyPreset(e.target.value));
 void loadSkyPresets();
@@ -2121,10 +2205,6 @@ async function startStudioRender() {
         showToast('关键帧运镜至少需要录制 2 个机位！请先点击「+ 记录当前视角」', 3200);
         return;
     }
-    if (skyDirty) {
-        showToast('天空有未保存的修改：请先在「天空」面板保存为预设，渲染只使用已保存的预设', 4200);
-        return;
-    }
     const btn = requiredElement('btnStartStudio', 'button');
     const progBox = requiredElement('studioProgressBox', 'div');
     const prevBox = requiredElement('studioPreviewBox', 'div');
@@ -2142,7 +2222,10 @@ async function startStudioRender() {
         duration_sec: Number(requiredElement('studioDurSel', 'select').value || 8),
         ssaa: requiredElement('studioChkSsaa', 'input').checked ? 2 : 1,
         time_of_day: requiredElement('studioTodSel', 'select').value || 'sunset',
+        // The render uses the panel's current (possibly unsaved) values; names are only kept for the job label.
         ...(skyName in SKY_BUILTIN_LABELS ? (skyName !== 'overworld' && { dimension: skyName }) : { sky_preset: skyName }),
+        ...(activeSky && { sky_custom: readSkyForm() }),
+        extra_fog: extraFog,
         fog_density: Number(requiredElement('studioFogSlider', 'input').value || 1.0),
         gi_strength: Number(requiredElement('studioGiSlider', 'input').value || 1.0),
         elevation_deg: Number(requiredElement('studioElevSlider', 'input').value || 26),
@@ -2604,7 +2687,9 @@ async function exportLibraryPackUi() {
     }
 }
 async function deleteLibAssetUi(id) {
-    if (!confirm(`确定从持久化资产库中删除「${id}」吗？`))
+    // Native dialogs bypass the DOM translator, so route them through OuranixI18n explicitly.
+    const confirmText = `确定从持久化资产库中删除「${id}」吗？`;
+    if (!confirm(window.OuranixI18n ? window.OuranixI18n.t(confirmText) : confirmText))
         return;
     try {
         const res = await fetch(`/api/library/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -7297,6 +7382,8 @@ function textAndFlag(run) {
 window.OuranixUI?.registerActions({
     toggleMoreRailTools,
     toggleSkyPanel,
+    pickSkyImage,
+    clearSkyImage,
     saveSkyPreset,
     deleteSkyPreset,
     toggleToolRail,

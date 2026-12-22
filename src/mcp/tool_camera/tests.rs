@@ -751,7 +751,46 @@ async fn test_capture_camera_dimension_and_sky_preset_validation() {
     let ok = handle_capture_camera(st.clone(), &with("dimension", "end"), Some("ut_cam_dim"))
         .await
         .expect("dimension=end must be accepted");
-    assert!(ok["content"][0]["text"].as_str().unwrap_or("").contains("\"sky\""));
+    assert!(
+        ok["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("\"sky\"")
+    );
+
+    // extra_fog is accepted (also on the sheet presets that render several panels), echoed, and clamped.
+    let mut hazy = with("dimension", "nether");
+    hazy["extra_fog"] = json!(0.4);
+    let ok = handle_capture_camera(st.clone(), &hazy, Some("ut_cam_dim"))
+        .await
+        .expect("extra_fog must be accepted");
+    assert!(
+        ok["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("\"extra_fog\": 0.4")
+    );
+    for preset in [
+        "turnaround",
+        "closeups",
+        "multiscale",
+        "ortho_elevations",
+        "walkthrough_3pt",
+    ] {
+        let mut a = hazy.clone();
+        a["preset"] = json!(preset);
+        a["dimension"] = json!("end");
+        handle_capture_camera(st.clone(), &a, Some("ut_cam_dim"))
+            .await
+            .unwrap_or_else(|e| panic!("{preset} with dimension/extra_fog: {e}"));
+        a["dimension"] = json!("aether");
+        assert!(
+            handle_capture_camera(st.clone(), &a, Some("ut_cam_dim"))
+                .await
+                .is_err(),
+            "{preset} must reject an unknown dimension"
+        );
+    }
 
     for bad in [
         with("dimension", "aether"),
@@ -761,7 +800,10 @@ async fn test_capture_camera_dimension_and_sky_preset_validation() {
         let err = handle_capture_camera(st.clone(), &bad, Some("ut_cam_dim"))
             .await
             .expect_err("invalid dimension / sky_preset must be an error");
-        assert!(err.contains("dimension") || err.contains("sky preset"), "{err}");
+        assert!(
+            err.contains("dimension") || err.contains("sky preset"),
+            "{err}"
+        );
     }
 
     let _ = std::fs::remove_dir_all(&tmp);

@@ -64,13 +64,14 @@
     else console.warn('[OuranixUI] Rejected unregistered action:', name);
   }
 
-  function isEnglishUi(): boolean {
-    return !!(window.OuranixI18n && typeof window.OuranixI18n.getLang === 'function' && window.OuranixI18n.getLang() === 'en');
+  function uiLang(): OuranixLang {
+    return window.OuranixI18n && typeof window.OuranixI18n.getLang === 'function' ? window.OuranixI18n.getLang() : 'zh';
   }
 
   function formatMirrorValue(val: string, fmt: string | null): string {
     const s = val;
-    const en = isEnglishUi();
+    const lang = uiLang();
+    const unit = (zh: string, en: string, es: string) => (lang === 'zh' ? zh : lang === 'es' ? es : en);
     switch (fmt) {
       case 'deg':
         return s + '°';
@@ -79,13 +80,13 @@
       case 'fixed2':
         return Number(s).toFixed(2);
       case 'drops':
-        return Number(s).toLocaleString() + (en ? ' drops' : ' 滴');
+        return Number(s).toLocaleString() + unit(' 滴', ' drops', ' gotas');
       case 'blocks':
-        return s + (en ? ' blk' : ' 格');
+        return s + unit(' 格', ' blk', ' blq');
       case 'y':
         return 'Y=' + s;
       case 'copies':
-        return s + (en ? 'x' : '份');
+        return s + unit('份', 'x', 'x');
       case 'x2mul':
         return s.replace('x', '×');
       default:

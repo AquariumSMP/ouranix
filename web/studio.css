@@ -803,7 +803,8 @@
 
   /* Sky / dimension editor */
   .sky-panel {
-    position: fixed; top: 112px; right: 16px; z-index: 40; width: 280px;
+    position: fixed; top: 112px; right: 16px; z-index: 40; width: 280px; max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 128px); overflow-y: auto; overflow-x: hidden; box-sizing: border-box;
     display: flex; flex-direction: column; gap: 10px; padding: 12px 14px;
     background: var(--glass); backdrop-filter: blur(20px);
     border: 1px solid var(--stroke); border-radius: 14px;
@@ -811,13 +812,18 @@
     font-size: 12px; color: var(--ink-2);
   }
   .sky-panel[hidden] { display: none; }
-  .sky-row { display: flex; align-items: center; gap: 8px; }
+  .sky-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+  .sky-hint { font-size: 11px; opacity: 0.7; line-height: 1.35; }
   .sky-row label { display: flex; align-items: center; gap: 6px; }
-  .sky-row .import-sel { flex: 1; min-width: 0; }
-  .sky-colors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .sky-colors label, .sky-sliders label { display: flex; flex-direction: column; gap: 4px; }
+  .sky-row .import-sel { flex: 1 1 0; min-width: 0; }
+  .sky-row .btn { flex: 1 1 auto; }
+  /* The preset name needs its own full-width line: a long Spanish placeholder never fits next to two buttons. */
+  .sky-row .sky-name { flex: 1 1 100%; }
+  .sky-colors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .sky-colors label, .sky-sliders label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .sky-colors input[type="color"] { width: 100%; height: 26px; padding: 0; border: 1px solid var(--stroke); border-radius: 6px; background: none; }
-  .sky-sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .sky-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .sky-sliders input[type="range"] { width: 100%; min-width: 0; margin: 0; }
   .brush-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
   .brush-tab {
     cursor: pointer; padding: 5px 2px; border-radius: 8px; font-size: 10px; font-weight: 600;

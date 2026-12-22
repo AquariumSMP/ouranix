@@ -817,7 +817,7 @@
     <button class="ore-btn ore-btn-green ore-btn-sm" data-click="switchPage" data-click-args="[&quot;prompts&quot;]"><svg class="ui-ico" aria-hidden="true"><use href="#ico-list"/></svg> 提示词必读注意</button>
     <button class="ore-btn ore-btn-stone ore-btn-sm" data-click="switchPage" data-click-args="[&quot;features&quot;]"><svg class="ui-ico" aria-hidden="true"><use href="#ico-perturb"/></svg> 微扰模拟器</button>
     <button class="ore-btn ore-btn-dark ore-btn-sm" id="btnSoundToggle" aria-label="界面音效" title="开启音效" aria-pressed="false" data-click="toggleSound"><svg class="ui-ico" aria-hidden="true"><use href="#ico-sound-off"/></svg></button>
-    <button class="ore-btn ore-btn-dark ore-btn-sm" id="btnLangToggle" data-i18n-skip="1" title="切换界面语言为英文 (Switch UI to English)" aria-label="Switch to English" data-click="toggleStudioLanguage"><svg class="ui-ico" aria-hidden="true"><use href="#ico-globe"/></svg> <span id="btnLangToggleText">EN</span></button>
+    <select class="ore-select" id="langSel" data-i18n-skip="1" title="界面语言 / Interface language / Idioma de la interfaz" aria-label="Interface language / Idioma / 语言" data-change="setStudioLanguage" data-change-args="[&quot;$value&quot;]" style="width:auto;padding:4px 8px;font-size:12px"><option value="zh">中文</option><option value="en">English</option><option value="es">Español</option></select>
   </div>
 </header>
 
@@ -891,7 +891,7 @@
         </div>
 
         <div class="ore-alert ore-alert-warn" style="margin-bottom:14px;">
-          <strong>免责声明与 AI 费用提示：</strong>软件按现状提供（AS IS），不提供任何担保，作者不对因使用本软件造成的损失负责。接入外部 AI 模型 / Agent 所产生的 <strong>AI API 调用费用、订阅额度与 Token 损耗均需自行承担，作者不对任何费用消耗或损耗负责</strong>。
+          <strong>免责声明与 AI 费用提示：</strong> 软件按现状提供（AS IS），不提供任何担保，作者不对因使用本软件造成的损失负责。接入外部 AI 模型 / Agent 所产生的 <strong>AI API 调用费用、订阅额度与 Token 损耗均需自行承担，作者不对任何费用消耗或损耗负责</strong>。
         </div>
 
         <div id="osGuideWin">
@@ -1515,6 +1515,7 @@ with OuranixTCP("127.0.0.1", 7861, world="my_weak_build") as c:
 
 <script defer src="js/ui_bindings.js"></script>
 <script defer src="js/i18n_en.js"></script>
+<script defer src="js/i18n_es.js"></script>
 <script defer src="js/i18n.js"></script>
 <script defer src="js/manual.js"></script>
 </body>
