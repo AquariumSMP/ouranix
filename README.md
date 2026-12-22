@@ -23,7 +23,7 @@ Deterministic voxel compilation & programmable Rhai geometry · physical audits,
 
 ## Skills y decoración: clonar y ejecutar
 
-Requisitos: Rust 1.89+, Node 20.19+/22.12+, pnpm y Python 3.10+ (probado en Linux).
+Requisitos: Rust 1.89+, Node 20.19+/22.12+, pnpm y Python 3.10+ (probado en Linux; el script de Windows aún no se ha probado).
 
 ```bash
 git clone -b mc-legacy-versions https://github.com/AquariumSMP/ouranix.git
@@ -37,6 +37,18 @@ En otra terminal, en la misma carpeta:
 ```bash
 source .venv/bin/activate
 claude                        # carga .claude/skills y el MCP de .mcp.json (acéptalo cuando lo pida)
+```
+
+En Windows (PowerShell, con Git y las Build Tools de C++ instaladas):
+
+```powershell
+git clone -b mc-legacy-versions https://github.com/AquariumSMP/ouranix.git
+cd ouranix
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+.\target\release\ouranix.exe
+# en otra terminal, en la misma carpeta:
+.venv\Scripts\Activate.ps1
+claude
 ```
 
 Lista de skills, orígenes y licencias: [`.claude/skills/README.md`](.claude/skills/README.md).
