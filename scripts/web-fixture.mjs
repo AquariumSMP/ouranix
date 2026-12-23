@@ -42,7 +42,7 @@ export async function startFixture() {
     });
   } catch (error) { await close(); throw error; }
 
-  async function open(t, { manual = false, warnings = false, search = '', ...options } = {}) {
+  async function open(t, { manual = false, warnings = false, search = '', onSocket, ...options } = {}) {
     // Default to reduced motion so CSS reveal animations do not race Playwright stability checks under SwiftShader; pass reducedMotion: 'no-preference' when explicitly testing motion.
     const context = await browser.newContext({ deviceScaleFactor: 0.5, reducedMotion: 'reduce', ...options, serviceWorkers: 'block', offline: true });
     const problems = [];
@@ -66,7 +66,7 @@ export async function startFixture() {
       '/api/recovery': { ok: true, pending: warnings ? { world_id: 'fixture', title: 'Browser fixture' } : null },
     };
     await context.routeWebSocket(/.*/, socket => {
-      if (!manual && socket.url().startsWith(`${origin.replace('http:', 'ws:')}/ws`)) return; // Empty world; never connect to a server.
+      if (!manual && socket.url().startsWith(`${origin.replace('http:', 'ws:')}/ws`)) return onSocket?.(socket); // Empty world; never connect to a server.
       problems.push(`unexpected socket: ${socket.url()}`);
       return socket.close();
     });

@@ -57,6 +57,10 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
+// animate() skips frames while nothing moves; set this when the scene changes under a still camera.
+let needsDraw = true;
+for (const type of ['click', 'input', 'keydown', 'resize']) window.addEventListener(type, () => { needsDraw = true; }, true);
+
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.8, 24000);
 camera.position.set(110, 145, 190);
@@ -1149,6 +1153,7 @@ function disposeNode(node: THREE.Object3D, releaseMaps = false) {
 }
 
 function clearOverlay(group: THREE.Group, recursive = false) {
+  needsDraw = true;
   for (const node of [...group.children]) {
     group.remove(node);
     if (recursive) node.traverse(child => disposeNode(child, true));
@@ -1795,6 +1800,7 @@ function enqueueBinaryMesh(buf: ArrayBuffer) {
 
 function flushPendingBinaryMeshes(budgetMs = 8.0) {
   if (pendingBinaryMeshes.size === 0) return;
+  needsDraw = true;
   const t0 = performance.now();
   for (const [key, buf] of pendingBinaryMeshes) {
     pendingBinaryMeshes.delete(key);
@@ -4689,6 +4695,7 @@ function connectWs(worldId: string | null = null) {
     reconnectTimer = setTimeout(() => connectWs(viewingWorldId), 1500);
   };
   ws.onmessage = (ev: MessageEvent<unknown>) => {
+    needsDraw = true;
     if (ev.data instanceof ArrayBuffer) {
       enqueueBinaryMesh(ev.data);
       return;
@@ -5374,6 +5381,9 @@ const right = new THREE.Vector3();
 const up = new THREE.Vector3(0, 1, 0);
 const clock = new THREE.Clock();
 let camTickAccum = 0;
+let lastDrawMs = 0;
+const drawnPosition = new THREE.Vector3();
+const drawnRotation = new THREE.Quaternion();
 
 function resize() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -5414,6 +5424,15 @@ function animate() {
     sendCamPos(false);
     drawMinimapOverlay();
   }
+
+  // A still view keeps 10 redraws per second for water (its pace in the game) and late-loading images, fewer in heavy worlds.
+  const now = performance.now();
+  const idleMs = Math.max(100, renderer.info.render.triangles / 10_000);
+  if (!needsDraw && now - lastDrawMs < idleMs && camera.position.equals(drawnPosition) && camera.quaternion.equals(drawnRotation)) return;
+  needsDraw = false;
+  lastDrawMs = now;
+  drawnPosition.copy(camera.position);
+  drawnRotation.copy(camera.quaternion);
 
   // Real-Time 2048x2048 Sun Shadow Depth Pass (skipped cleanly in Vanilla MC Shader mode!)
   if (shadowsEnabled && !vanillaMode && opaqueGroup.children.length > 0) {

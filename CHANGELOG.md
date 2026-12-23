@@ -13,6 +13,7 @@ All notable releases of **Ouranix** are summarized here.
   - `1.17.1` / `1.18.1` / `1.19.4` write `.litematic` (v5 / v6) and `.schem` v3 with the right DataVersion, pre-1.20 sign `Text1..4`, painting `Motive` and no display entities (< 1.19.4); `.mca` export and in-place patching are refused (chunk/level schema not verified).
   - `set_mc_version` returns `warnings` (blocks replaced by air, blocks outside the target build height; never cropped). Studio selector and datapack selector list the new targets; the Litematica schema label comes from the server.
   - Textures are unchanged: the existing atlas is reused through the mapped block names.
+- **Studio stops redrawing a still view (`web/ts/studio.ts`)**: the whole scene and its shadows were redrawn on every screen refresh even when nothing moved. Camera moves, input, server messages and tool overlays still draw at once; otherwise the view refreshes up to 10 times per second (water, late textures), less often in heavy worlds. A 1M-block build on a GTX 1050 went from 82 % GPU use to about 0 % with a still camera.
 
 ## v1.8.8 (2026-12-16)
 

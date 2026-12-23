@@ -53,6 +53,7 @@ declare module "three" {
     transformDirection(m: Matrix4): this;
     applyQuaternion(q: Quaternion): this;
     lerpVectors(v1: Vector3, v2: Vector3, alpha: number): this;
+    equals(v: Vector3): boolean;
   }
 
   export class Vector4 {
@@ -77,6 +78,7 @@ declare module "three" {
     multiply(q: Quaternion): this;
     setFromEuler(euler: Object3D["rotation"]): this;
     slerpQuaternions(qa: Quaternion, qb: Quaternion, t: number): this;
+    equals(q: Quaternion): boolean;
   }
 
   export class Matrix4 {

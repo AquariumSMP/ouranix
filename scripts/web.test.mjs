@@ -276,3 +276,56 @@ test('free-fly: E and Space rise, Q descends, Shift is turbo, blur releases held
   await page.keyboard.up('KeyW');
   assert.ok(turbo > walk * 2, `Shift turbo: ${walk} -> ${turbo}`);
 });
+
+const countDraws = page => page.evaluate(() => {
+  const gl = WebGL2RenderingContext.prototype;
+  const clear = gl.clear;
+  window.draws = 0;
+  gl.clear = function (...args) { window.draws++; return clear.apply(this, args); };
+});
+
+test('a still view is redrawn about 10 times per second, a moving camera on every frame', async t => {
+  const page = await fixture.open(t);
+  await countDraws(page);
+  const watch = ms => page.evaluate(ms => new Promise(done => {
+    const from = window.draws; const t0 = performance.now(); let frames = 0;
+    const tick = () => (performance.now() - t0 < ms ? (frames++, requestAnimationFrame(tick)) : done({ frames, draws: window.draws - from }));
+    requestAnimationFrame(tick);
+  }), ms);
+
+  const still = await watch(2000);
+  assert.ok(still.draws > 0 && still.draws <= 22, `still: ${JSON.stringify(still)}`);
+
+  await page.keyboard.down('KeyW');
+  const flying = await watch(1000);
+  await page.keyboard.up('KeyW');
+  assert.ok(flying.frames > 0 && flying.draws >= flying.frames - 1, `flying: ${JSON.stringify(flying)}`);
+});
+
+test('a still view is redrawn at once for a click, new or removed blocks and a camera jump', async t => {
+  let server;
+  const page = await fixture.open(t, { onSocket: socket => { server = socket; } });
+  await countDraws(page);
+  // With the clock stopped the periodic redraw never comes due, so only a change can draw.
+  await page.evaluate(() => { const now = performance.now(); performance.now = () => now; });
+  const settled = () => page.evaluate(() => new Promise(done => {
+    let frames = 4;
+    const tick = () => (frames-- > 0 ? requestAnimationFrame(tick) : done(window.draws));
+    tick();
+  }));
+  await settled();
+  const chunk = Buffer.alloc(24 + 3 * 16);
+  chunk.write('OCH3');
+  chunk.writeUInt32LE(3, 16);
+  for (const [change, act] of [
+    ['click', () => page.locator('#btnShadow').click()],
+    ['new blocks', () => server.send(chunk)],
+    ['removed blocks', () => server.send(JSON.stringify({ type: 'evict_chunks', chunks: [[0, 0]] }))],
+    ['camera jump', () => server.send(JSON.stringify({ type: 'focus_camera', cam: [9, 99, 9], look_at: [0, 90, 0] }))],
+  ]) {
+    const before = await settled();
+    assert.equal(await settled(), before, `nothing changed before: ${change}`);
+    await act();
+    await page.waitForFunction(n => window.draws > n, before, { timeout: 3000 }).catch(() => assert.fail(`not redrawn after: ${change}`));
+  }
+});
