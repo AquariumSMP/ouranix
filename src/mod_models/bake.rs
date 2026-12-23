@@ -259,7 +259,7 @@ pub fn parse_spec_props(full_spec: &str) -> BTreeMap<String, String> {
 
 /// Vanilla defaults that differ from the generic guesses below (`north` / `floor`), so a bare
 /// `end_rod` stands upright here exactly as it does in game.
-fn vanilla_orientation_default(block_local: &str, key: &str) -> Option<&'static str> {
+pub(crate) fn vanilla_orientation_default(block_local: &str, key: &str) -> Option<&'static str> {
     match key {
         "facing" => match block_local {
             "end_rod" | "amethyst_cluster" => Some("up"),

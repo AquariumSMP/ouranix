@@ -659,5 +659,6 @@ mod tests;
 #[cfg(test)]
 mod tests_copycat;
 
+pub(crate) use bake::vanilla_orientation_default;
 pub use bake::{mat3_transpose_vec, mat3_vec, parse_spec_props};
 pub use resolve::{check_uniform_full_cube, resolve_raw_model};

@@ -1,5 +1,6 @@
 use super::entities::*;
 use super::*;
+use crate::mod_models::vanilla_orientation_default;
 
 /// --------------------------------------------------------------------------
 /// P2.3: Native Sponge v3 `.schem` Partial-Region Exporter (WorldEdit / Litematica / FAWE!)
@@ -662,14 +663,12 @@ fn legacy_inverse() -> &'static HashMap<String, Vec<LegacyCand>> {
         let mut inv: HashMap<String, Vec<LegacyCand>> = HashMap::new();
         for id in 1u16..=255 {
             for meta in 0u8..16 {
+                if !legacy_is_canonical(id, meta) {
+                    continue;
+                }
                 let spec = crate::import_world::legacy::legacy_block_to_modern(id, meta);
                 // The importer's catch-all for ids it does not know is plain stone: not a real mapping.
                 if id != 1 && spec == "minecraft:stone" {
-                    continue;
-                }
-                // id 97 is the silverfish block: the importer reads it as plain stone bricks, but it must
-                // never be written back (id 98 is the real stone brick block).
-                if id == 97 {
                     continue;
                 }
                 let (name, props) = parse_spec_props(&spec);
@@ -691,32 +690,33 @@ fn legacy_inverse() -> &'static HashMap<String, Vec<LegacyCand>> {
     })
 }
 
-/// Meta the importer cannot express with block state alone (several metas give the same state):
-/// pick the one that behaves best in-game (still water/lava, floor torches, ...).
-const LEGACY_PREFERRED: &[(&str, u8, u8)] = &[
-    ("water", 9, 0),
-    ("lava", 11, 0),
-    ("torch", 50, 5),
-    ("redstone_torch", 76, 5),
-    ("redstone_ore", 73, 0),
-    ("lever", 69, 5),
-    ("stone_button", 77, 5),
-    ("oak_button", 143, 5),
-    ("end_rod", 198, 1),
-    // all-outside texture instead of the "pores on every side" meta 0
-    ("brown_mushroom_block", 99, 14),
-    ("red_mushroom_block", 100, 14),
-];
+/// `false` for the pairs the importer tolerates but the game never leaves in a world: flowing water and
+/// lava (8, 10: they settle as 9, 11), the unused comparator id (150), and metas outside a block's range.
+fn legacy_is_canonical(id: u16, meta: u8) -> bool {
+    match id {
+        8 | 10 | 150 => false,
+        31 => meta != 0, // a dead bush that only holds on grass; 32 is the real one
+        50 | 75 | 76 => (1..=5).contains(&meta),
+        54 | 61 | 62 | 65 | 68 | 130 | 146 | 177 => (2..=5).contains(&meta),
+        90 => (1..=2).contains(&meta),
+        144 => (1..=5).contains(&meta),
+        _ => true,
+    }
+}
 
-/// Vanilla block-state default of a property when the spec omits it.
-fn legacy_prop_default(key: &str) -> Option<&'static str> {
-    match key {
+/// Vanilla block-state default of a property when the spec omits it; `None` = the lowest meta has it.
+fn legacy_prop_default(base: &str, key: &str) -> Option<&'static str> {
+    vanilla_orientation_default(base, key).or(match key {
         "facing" => Some("north"),
         "half" | "type" => Some("bottom"),
         "axis" => Some("y"),
         "open" => Some("false"),
+        "lit" if base.contains("torch") => Some("true"),
+        "up" | "down" | "north" | "south" | "east" | "west" if base.contains("mushroom") => {
+            Some("true")
+        }
         _ => None,
-    }
+    })
 }
 
 /// Convert a modern flattened block spec to MC 1.12.2 `(block id, meta)`. `None` means the block has no
@@ -729,16 +729,20 @@ pub(super) fn modern_block_to_legacy(full_spec: &str) -> Option<(u8, u8)> {
     }
     // 1.20.1 and older spell the tall-grass plant `grass`; the importer reads it as `short_grass`.
     let base = if base == "grass" { "short_grass" } else { base };
-    if let Some(&(_, id, meta)) = LEGACY_PREFERRED.iter().find(|(n, _, _)| *n == base) {
-        return Some((id, meta));
-    }
     let cands = legacy_inverse().get(base)?;
-    let given = |k: &str| -> Option<&str> {
+    let prop = |k: &str| -> Option<&str> {
         props
             .iter()
             .find(|&&(pk, _)| pk == k)
             .map(|&(_, v)| v)
-            .or_else(|| legacy_prop_default(k))
+            .or_else(|| legacy_prop_default(base, k))
+    };
+    // On a floor or a ceiling 1.12.2 only keeps the axis of a lever, and no direction for a button.
+    let flat = matches!(prop("face"), Some("floor" | "ceiling"));
+    let given = |k: &str| match prop(k) {
+        Some("south") if flat && k == "facing" => Some("north"),
+        Some("east") if flat && k == "facing" => Some("west"),
+        v => v,
     };
     // Best candidate = fewest conflicting properties, then most matching ones, then lowest (id, meta).
     let mut best: Option<(&LegacyCand, usize, usize)> = None;
@@ -747,7 +751,8 @@ pub(super) fn modern_block_to_legacy(full_spec: &str) -> Option<(u8, u8)> {
         for (k, v) in &c.props {
             match given(k) {
                 Some(g) if g == v => ok += 1,
-                Some(_) => bad += 1,
+                // the surface it hangs from matters more than where it points
+                Some(_) => bad += if k == "face" { 2 } else { 1 },
                 None => {}
             }
         }

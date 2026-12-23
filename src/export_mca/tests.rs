@@ -1093,7 +1093,7 @@ fn test_legacy_schematic_counts_unmapped_blocks_and_writes_air_not_stone() {
         "minecraft:stone_brick_stairs[facing=south,half=top]"
     );
     assert_eq!(base(2), "minecraft:birch_planks");
-    assert_eq!(base(3), "minecraft:anvil");
+    assert_eq!(base(3), "minecraft:anvil[facing=north]");
     assert_eq!(base(4), "minecraft:torch");
     let _ = fs::remove_dir_all(&tmp);
 }
@@ -1184,6 +1184,167 @@ fn legacy_roundtrip_every_id_meta() {
         modern_block_to_legacy("minecraft:red_bed[facing=north,occupied=false,part=head]"),
         Some((26, 10))
     );
+}
+
+/// Rows taken from Minecraft's own 1.12 -> 1.13 conversion table. Switching a world to 1.12.2 must keep every
+/// one of them, and the `.schematic` must carry their exact meta: a farm whose hoppers all face down is broken.
+#[test]
+fn world_1122_keeps_every_state_and_writes_its_exact_meta() {
+    use crate::import_world::legacy::legacy_block_to_modern;
+    let rows: &[(&str, u8, u8)] = &[
+        (
+            "repeater[delay=3,facing=west,locked=false,powered=false]",
+            93,
+            9,
+        ),
+        (
+            "repeater[delay=1,facing=east,locked=false,powered=true]",
+            94,
+            3,
+        ),
+        (
+            "comparator[facing=north,mode=subtract,powered=true]",
+            149,
+            14,
+        ),
+        (
+            "tripwire[attached=true,disarmed=false,east=true,powered=true]",
+            132,
+            5,
+        ),
+        (
+            "tripwire_hook[attached=true,facing=north,powered=true]",
+            131,
+            14,
+        ),
+        ("piston_head[facing=north,short=false,type=sticky]", 34, 10),
+        ("piston[extended=true,facing=up]", 33, 9),
+        ("sticky_piston[extended=false,facing=west]", 29, 4),
+        ("dispenser[facing=north,triggered=true]", 23, 10),
+        ("dropper[facing=down,triggered=false]", 158, 0),
+        ("observer[facing=south,powered=true]", 218, 11),
+        ("hopper[enabled=true,facing=east]", 154, 5),
+        ("hopper[enabled=false,facing=down]", 154, 8),
+        (
+            "powered_rail[powered=true,shape=east_west,waterlogged=false]",
+            27,
+            9,
+        ),
+        (
+            "activator_rail[powered=false,shape=ascending_south]",
+            157,
+            5,
+        ),
+        ("rail[shape=north_east,waterlogged=false]", 66, 9),
+        ("lever[face=floor,facing=west,powered=true]", 69, 14),
+        ("stone_button[face=wall,facing=west,powered=false]", 77, 2),
+        ("oak_button[face=ceiling,facing=north,powered=true]", 143, 8),
+        (
+            "redstone_wire[east=side,north=none,power=15,south=none,west=up]",
+            55,
+            15,
+        ),
+        ("redstone_torch[lit=false]", 75, 5),
+        ("redstone_wall_torch[facing=south,lit=true]", 76, 3),
+        ("redstone_lamp[lit=true]", 124, 0),
+        ("daylight_detector[inverted=true,power=7]", 178, 7),
+        ("heavy_weighted_pressure_plate[power=3]", 148, 3),
+        ("water[level=3]", 9, 3),
+        ("lava[level=8]", 11, 8),
+        ("water_cauldron[level=2]", 118, 2),
+        ("cauldron", 118, 0),
+        ("smooth_stone", 43, 8),
+        ("smooth_quartz", 43, 15),
+        ("infested_stone", 97, 0),
+        (
+            "mushroom_stem[down=false,east=true,north=true,south=true,up=false,west=true]",
+            99,
+            10,
+        ),
+        ("purple_glazed_terracotta[facing=east]", 245, 3),
+        ("white_shulker_box[facing=up]", 219, 1),
+        ("bone_block[axis=x]", 216, 4),
+        ("jack_o_lantern[facing=west]", 91, 1),
+        ("chest[facing=north,type=single,waterlogged=false]", 54, 2),
+        ("furnace[facing=south,lit=true]", 62, 3),
+        (
+            "iron_door[facing=east,half=upper,hinge=right,open=false,powered=true]",
+            71,
+            11,
+        ),
+        (
+            "oak_fence_gate[facing=west,in_wall=false,open=false,powered=true]",
+            107,
+            9,
+        ),
+        (
+            "vine[east=false,north=true,south=false,up=false,west=false]",
+            106,
+            4,
+        ),
+        (
+            "vine[east=false,north=false,south=false,up=true,west=false]",
+            106,
+            0,
+        ),
+        ("snow[layers=8]", 78, 7),
+        ("farmland[moisture=7]", 60, 7),
+        ("wheat[age=5]", 59, 5),
+        ("nether_wart[age=3]", 115, 3),
+        ("cocoa[age=2,facing=north]", 127, 10),
+        ("cake[bites=4]", 92, 4),
+        ("end_portal_frame[eye=true,facing=east]", 120, 7),
+        ("chipped_anvil[facing=west]", 145, 5),
+        ("skeleton_wall_skull[facing=south]", 144, 3),
+        ("command_block[conditional=true,facing=up]", 137, 9),
+    ];
+    let mut w = World::new(&Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"));
+    for (x, (spec, ..)) in rows.iter().enumerate() {
+        let id = w.palette.get_or_insert(&format!("minecraft:{spec}"));
+        w.set_id(x as i32, 64, 0, id);
+    }
+    let (converted, subs, ..) = w.set_mc_version(McVersion::V1_12_2, true);
+    assert_eq!(converted, 0, "{subs:?}");
+    for (x, &(spec, id, meta)) in rows.iter().enumerate() {
+        let now = &w.palette.vis(w.get_id(x as i32, 64, 0)).full_spec;
+        assert_eq!(now, &format!("minecraft:{spec}"));
+        assert_eq!(modern_block_to_legacy(now), Some((id, meta)), "{spec}");
+        let read = legacy_block_to_modern(id as u16, meta);
+        let (name, props) = parse_spec_props(&read);
+        let (want, all) = parse_spec_props(now);
+        assert_eq!(name, want, "{id}:{meta}");
+        for p in &props {
+            assert!(all.contains(p), "{id}:{meta} reads {read}, not {now}");
+        }
+    }
+    // a bare block is written the way Minecraft places it, and states 1.12.2 lacks become the closest one
+    for (spec, id, meta) in [
+        ("stone_button[face=floor,facing=east,powered=false]", 77, 5),
+        ("oak_button[face=ceiling,facing=west,powered=true]", 143, 8),
+        ("lever[face=floor,facing=south,powered=false]", 69, 5),
+        ("lever[face=ceiling,facing=east,powered=false]", 69, 0),
+        (
+            "vine[east=false,north=true,south=false,up=true,west=false]",
+            106,
+            4,
+        ),
+        ("hopper", 154, 0),
+        ("redstone_torch", 76, 5),
+        ("torch", 50, 5),
+        ("lever", 69, 4),
+        ("end_rod", 198, 1),
+        ("observer", 218, 3),
+        ("purple_shulker_box", 229, 1),
+        ("water", 9, 0),
+        ("furnace", 61, 2),
+        ("red_mushroom_block", 100, 14),
+    ] {
+        assert_eq!(modern_block_to_legacy(spec), Some((id, meta)), "{spec}");
+    }
+    // no block of the game is read as plain stone
+    for id in (2u16..=252).chain([255]) {
+        assert_ne!(legacy_block_to_modern(id, 0), "minecraft:stone", "{id}");
+    }
 }
 
 #[test]
