@@ -17,6 +17,8 @@ Todo bloque con `facing` o `face` se escribe con ese estado: `end_rod[facing=up]
 
 Los pilares, troncos y cadenas sin `axis` son verticales en todas partes.
 
+En obras para 1.12.2, los troncos llevan eje `x`, `y` o `z`, nunca `none`: el tronco con corteza en las 6 caras (`17:12`-`17:15`, `162:12`-`162:13`) no se consigue en survival en esa versión.
+
 ## Pasos
 
 Desde la raíz del repo, con `S=.claude/skills/minecraft-block-states/scripts/check_states.py`:

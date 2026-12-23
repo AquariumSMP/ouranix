@@ -36,6 +36,8 @@ Truco de lectura: un objeto muy oscuro (titán negro-oliva sobre lava) se pierde
 Existen y son seguros: `chain`, `lantern`, `soul_lantern`, `iron_bars`, `polished_blackstone_wall`, `crying_obsidian`, `ochre_froglight`, `verdant_froglight`, `pearlescent_froglight`, `mud_bricks`, `packed_mud`, `moss_block`, `amethyst_block`, `calcite`, `tuff`, `dripstone_block`, `sculk`, `honeycomb_block`, `cherry_*` (1.20).
 Propiedades: los bloques con estados (muros, barras, cadenas, losas) deben llevar las conexiones que tendrán en el juego; calcúlalas tras escribir (vecinos sólidos -> `north/east/south/west`).
 
+**Si la obra va a 1.12.2:** no uses `*_wood` ni troncos con corteza en las 6 caras (`17:12`-`17:15`, `162:12`-`162:13`): existen como dato, pero no se consiguen en survival hasta 1.13. En árboles y ramas usa `*_log` con `axis` (vertical `17:0`-`3`, este-oeste `+4`, norte-sur `+8`), según la dirección dominante de cada tramo.
+
 ## 4. Lava, fuego, gravedad, inflamables
 
 - **Lava**: no la pongas en el `.litematic` como fuente "suelta". Deja toda la lava como fuentes en cubetas cerradas de 1 bloque de fondo (forro y borde del build) y hay que **colocarlas a mano** (cubo) tras el forro; en Litematica la fuente no queda fiable. El verificador exige `lava = 0` salvo `--allow-lava`. Para el aspecto de lava en paredes/cascadas usa `orange_stained_glass`, `shroomlight`, `magma_block`.
