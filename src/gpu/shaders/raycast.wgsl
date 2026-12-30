@@ -6,7 +6,7 @@ struct GpuBlockVis {
     custom_offset: u32,
     custom_count: u32,
     water_tile: u32,
-    _pad1: u32,
+    octants: u32, // slabs and stairs: filled 2x2x2 cells, bit = x + 2y + 4z; 0 for every other shape
 };
 
 struct GpuModelBox {
@@ -302,7 +302,8 @@ fn gather_point_lights(hp: vec3<f32>, nrm: vec3<f32>, time_mode: i32) -> vec3<f3
         let ndotl = max(dot(nrm, ld), 0.18);
         var occ = 1.0;
         if (d > 1.7) {
-            let mid = sp + lv * 0.5;
+            // aim at the lamp's nearest face, not its centre: a lamp set in the floor is not hidden by that floor
+            let mid = (sp + clamp(sp, lp.xyz - 0.5, lp.xyz + 0.5)) * 0.5;
             if (is_ao_occluder(i32(floor(mid.x)), i32(floor(mid.y)), i32(floor(mid.z)))) {
                 occ = 0.15;
             }
@@ -312,6 +313,21 @@ fn gather_point_lights(hp: vec3<f32>, nrm: vec3<f32>, time_mode: i32) -> vec3<f3
         acc = acc + lc.rgb * (lc.w * att * ndotl * occ * boost);
     }
     return min(acc, vec3<f32>(1.35));
+}
+
+// Distance filter: fades a tile to its average once a texel is smaller than a pixel, so far walls do not shimmer in video.
+// Only with extra fog on (cinematic aerials); every other render keeps its look.
+fn soften_far(tex: vec4<f32>, tile: u32, d: f32, facing: f32) -> vec4<f32> {
+    let texels_px = d * 2.0 * U.cam.w / max(f32(U.img_cfg.y), 1.0) * f32(U.img_cfg.z) / max(facing, 0.2);
+    let w = smoothstep(0.7, 2.6, texels_px) * 0.9;
+    if (U.sky6.w <= 0.0 || w <= 0.01) { return tex; }
+    var sum = vec4<f32>(0.0);
+    for (var i = 0u; i < 16u; i = i + 1u) {
+        let c = sample_atlas(tile, (f32(i % 4u) + 0.4) * 0.25, (f32(i / 4u) + 0.6) * 0.25);
+        sum = sum + vec4<f32>(c.rgb * c.a, c.a);
+    }
+    if (sum.a < 0.5) { return tex; }
+    return vec4<f32>(mix(tex.rgb, sum.rgb / sum.a, w), tex.a);
 }
 
 fn sample_atlas(tile_idx: u32, u: f32, v: f32) -> vec4<f32> {
@@ -332,6 +348,25 @@ fn sample_atlas(tile_idx: u32, u: f32, v: f32) -> vec4<f32> {
         f32((p >> 16u) & 255u) / 255.0,
         f32((p >> 24u) & 255u) / 255.0
     );
+}
+
+/// Entry (t, axis) of a ray into the filled half-cells of a slab or stair between t0 and t1; t < 0 = passes by.
+/// Shadow and bounce rays use it instead of test_subblock, which the driver inlines per ray and takes minutes to compile.
+fn octant_hit(octants: u32, lo: vec3<f32>, rd: vec3<f32>, t0: f32, t1: f32) -> vec2<f32> {
+    let inv = 1.0 / select(rd, vec3<f32>(1e-7), abs(rd) < vec3<f32>(1e-7));
+    let tm = (vec3<f32>(0.5) - lo) * inv;
+    var t = t0;
+    var ax = -1.0; // -1 = through the cell wall
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        let c = select(vec3<f32>(t1), min(tm, vec3<f32>(t1)), tm > vec3<f32>(t));
+        let tn = min(c.x, min(c.y, c.z));
+        let h = vec3<u32>(step(vec3<f32>(0.5), lo + rd * ((t + tn) * 0.5)));
+        if (((octants >> (h.x + 2u * h.y + 4u * h.z)) & 1u) != 0u) { return vec2<f32>(t, ax); }
+        if (tn >= t1) { break; }
+        t = tn;
+        ax = select(select(2.0, 1.0, c.y == tn), 0.0, c.x == tn);
+    }
+    return vec2<f32>(-1.0, -1.0);
 }
 
 fn trace_shadow(o: vec3<f32>, sun: vec3<f32>, max_d: f32) -> f32 {
@@ -363,7 +398,12 @@ fn trace_shadow(o: vec3<f32>, sun: vec3<f32>, max_d: f32) -> f32 {
         if (id != 0u) {
             let v = palette[id];
             let sh_id = (v.tile_b_shape >> 16u) & 255u;
-            if ((v.flags & 8u) != 0u || (v.flags & 128u) != 0u || sh_id == 1u || sh_id == 2u || sh_id == 3u) {
+            if (v.octants != 0u) {
+                let lo = o - vec3<f32>(f32(ix), f32(iy), f32(iz));
+                if (octant_hit(v.octants, lo, sun, dist, min(tmx, min(tmy, tmz))).x >= 0.0) { return 0.58; }
+                continue;
+            }
+            if ((v.flags & 8u) != 0u || (v.flags & 128u) != 0u) {
                 return 0.58;
             }
             if ((v.flags & 4u) == 0u && (v.flags & 1u) == 0u && sh_id == 0u) {
@@ -1320,7 +1360,8 @@ fn cinematic_sky_lin(rd: vec3<f32>, sun: vec3<f32>, rig: SkyLightRig, mode: i32,
     let grad = pow(dy, 0.52);
     var col = mix(rig.horizon, rig.zenith, grad);
     // Warm horizon atmospheric scatter band near the sun azimuth
-    let sd = max(dot(rd, sun), 0.0);
+    // fog samples this sky below the horizon too: no sun or moon glow down there
+    let sd = max(dot(rd, sun), 0.0) * smoothstep(-0.12, 0.0, rd.y);
     let h_band = exp(-abs(rd.y) * 5.2);
     col = col + rig.beam_col * (pow(sd, 6.0) * 0.34 * h_band);
     // Mie sun aureole + crisp solar disc
@@ -1407,7 +1448,7 @@ fn trace_shadow_trans(o: vec3<f32>, dir: vec3<f32>, max_d: f32) -> f32 {
         } else {
             dist = tmz; iz = iz + sz; tmz = tmz + tdz;
         }
-        if (iy > i32(U.bmax.w)) { break; }
+        if (dist > max_d || iy > i32(U.bmax.w)) { break; }
         let cx = div_floor16(ix);
         let sy_c = div_floor16(iy);
         let cz = div_floor16(iz);
@@ -1436,7 +1477,12 @@ fn trace_shadow_trans(o: vec3<f32>, dir: vec3<f32>, max_d: f32) -> f32 {
             let v = palette[id];
             let sh_id = (v.tile_b_shape >> 16u) & 255u;
             let is_water = (v.flags & 4u) != 0u;
-            if ((v.flags & 8u) != 0u || (v.flags & 128u) != 0u || sh_id == 1u || sh_id == 2u || sh_id == 3u) {
+            if (v.octants != 0u) {
+                let lo = o - vec3<f32>(f32(ix), f32(iy), f32(iz));
+                if (octant_hit(v.octants, lo, dir, dist, min(tmx, min(tmy, tmz))).x >= 0.0) { return 0.0; }
+                continue;
+            }
+            if ((v.flags & 8u) != 0u || (v.flags & 128u) != 0u) {
                 return 0.0;
             }
             if (!is_water && sh_id == 0u) {
@@ -1479,7 +1525,12 @@ fn water_wave_normal(p: vec3<f32>, time_s: f32) -> vec3<f32> {
 
 /// Clear-water surface seen from air: rgb = reflection + sun glint, a = Fresnel share. The rest of the ray goes on to the bed.
 fn water_surface(hp: vec3<f32>, nrm: vec3<f32>, rd: vec3<f32>, sun: vec3<f32>, rig: SkyLightRig, mode: i32) -> vec4<f32> {
-    let wave_n = water_wave_normal(hp, U.studio0.z);
+    var wave_n = water_wave_normal(hp, U.studio0.z);
+    // Waves thinner than a pixel turn into moire rings: flatten them with distance (extra fog renders only)
+    if (U.sky6.w > 0.0) {
+        let calm = mix(1.0, 0.06, smoothstep(50.0, 260.0, distance(hp, U.cam.xyz)));
+        wave_n = vec3<f32>(wave_n.x * calm, mix(1.0, wave_n.y, calm), wave_n.z * calm);
+    }
     let wn = normalize(vec3<f32>(nrm.x + wave_n.x, nrm.y * 0.65 + wave_n.y * 0.35, nrm.z + wave_n.z));
     let fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(-rd, wn), 0.02, 1.0), 5.0);
     let refl_c = trace_reflection_ray(hp + vec3<f32>(0.0, 0.05, 0.0), reflect(rd, wn), sun, rig, mode);
@@ -1507,11 +1558,12 @@ fn palette_rgb_lin(packed: u32) -> vec3<f32> {
 }
 
 /// Fast raytraced point-light gather with true voxel DDA occlusion (no light bleed through walls!).
-fn gather_point_lights_cinematic(hp: vec3<f32>, nrm: vec3<f32>, rig: SkyLightRig) -> vec3<f32> {
+fn gather_point_lights_cinematic(hp: vec3<f32>, nrm: vec3<f32>, rig: SkyLightRig, px: u32, py: u32, salt: u32) -> vec3<f32> {
     let n_lights = u32(clamp(U.bmin.w, 0.0, 64.0));
     if (n_lights == 0u) { return vec3<f32>(0.0); }
     var acc = vec3<f32>(0.0);
     let sp = hp + nrm * 0.14;
+    let rot = vec3<f32>(ign(px, py, salt + 31u), ign(px, py, salt + 37u), ign(px, py, salt + 41u));
     for (var i = 0u; i < n_lights; i = i + 1u) {
         let lp = U.lights_pos[i];
         let lc = U.lights_col[i];
@@ -1522,11 +1574,20 @@ fn gather_point_lights_cinematic(hp: vec3<f32>, nrm: vec3<f32>, rig: SkyLightRig
         let d = max(sqrt(d2), 0.18);
         let ld = lv / d;
         let ndotl = max(dot(nrm, ld), 0.14);
-        var occ = 1.0;
-        if (d > 1.35) {
-            occ = trace_shadow_trans(sp, ld, d - 0.85);
-            occ = 0.08 + 0.92 * occ;
+        // Area light: 4 rays to points spread over the lamp cube give soft shadow edges.
+        // Points under the receiving plane move up to it, so a lamp set in the floor is not hidden by that floor.
+        let c0 = lp.xyz - 0.5;
+        let c1 = lp.xyz + 0.5;
+        var occ = 0.0;
+        for (var k = 0u; k < 4u; k = k + 1u) {
+            var q = c0 + fract(rot + f32(k) * vec3<f32>(0.8191725, 0.6710436, 0.5497005));
+            q = clamp(q + nrm * max(0.02 - dot(q - hp, nrm), 0.0), c0, c1);
+            let qv = q - sp;
+            let ql = max(length(qv), 1e-3);
+            let en = intersect_box(sp, qv / ql, c0, c1, 0.0, ql);
+            occ = occ + trace_shadow_trans(sp, qv / ql, select(ql, en.t, en.hit) - 0.01);
         }
+        occ = 0.08 + 0.23 * occ;
         let u_att = 1.0 - d / rad;
         let att = (u_att * u_att) / (1.0 + 0.085 * d2);
         let warm_lc = srgb_to_lin(lc.rgb) * vec3<f32>(1.18, 1.02, 0.86);
@@ -1685,6 +1746,12 @@ fn trace_gi_irradiance(
             if (id != 0u) {
                 let v = palette[id];
                 if ((v.flags & 4u) != 0u) { continue; }
+                if (v.octants != 0u) {
+                    let lo = ro - vec3<f32>(f32(ix), f32(iy), f32(iz));
+                    let sh = octant_hit(v.octants, lo, bd, dist, min(tmx, min(tmy, tmz)));
+                    if (sh.x < 0.0) { continue; }
+                    if (sh.y >= 0.0) { last_ax = u32(sh.y); dist = sh.x; }
+                }
                 hit_b = true;
                 let bcol = palette_rgb_lin(v.rgb);
                 if ((v.flags & 2u) != 0u) {
@@ -1784,13 +1851,16 @@ fn compute_volumetric_scatter(
             let lc = U.lights_col[li];
             let to_l = lp.xyz - ray_o;
             let proj = dot(to_l, rd);
-            if (proj <= 0.5 || proj >= t_end + 0.6) { continue; }
+            if (proj <= 0.5 || proj >= t_end + 1.2) { continue; }
             let perp = to_l - rd * proj;
             let perp2 = dot(perp, perp);
             if (perp2 > max_perp2) { continue; }
+            // fades to 0 at its rim and where a surface comes in front of the lamp, instead of a hard cut
+            let rim = 1.0 - perp2 / max_perp2;
+            let front = smoothstep(-1.2, -0.4, t_end - proj);
             let core_glow = exp(-perp2 * 1.45);
             let soft_mist = exp(-perp2 * 0.34) * select(0.10, 0.24, rig.light_boost > 1.85);
-            let glow = (core_glow + soft_mist) / (1.0 + 0.0020 * proj * proj);
+            let glow = rim * front * (core_glow + soft_mist) / (1.0 + 0.0020 * proj * proj);
             scatter = scatter + srgb_to_lin(lc.rgb) * (glow * lc.w * halo_scale);
         }
     }
@@ -2003,7 +2073,7 @@ fn trace_cinematic_sample(
                                 uv = vec2<f32>(fu0.z, 1.0 - fu0.y);
                                 nrm = vec3<f32>(sh.sgn, 0.0, 0.0);
                             }
-                            tex = sample_atlas(tile, uv.x, uv.y);
+                            tex = soften_far(sample_atlas(tile, uv.x, uv.y), tile, start_t + sh.t, abs(dot(nrm, rd)));
                         }
                     }
                 }
@@ -2105,7 +2175,7 @@ fn trace_cinematic_sample(
                                 trace_gi_irradiance(hp, nrm, sun, rig, mode, px, py, salt) * gi_str,
                                 gi_str > 0.01
                             );
-                            let pt_rgb = gather_point_lights_cinematic(hp, nrm, rig);
+                            let pt_rgb = gather_point_lights_cinematic(hp, nrm, rig, px, py, salt);
                             // Gentle face normal micro-contrast + voxel AO
                             let hemi_floor = mix(vec3<f32>(0.05, 0.045, 0.04), vec3<f32>(0.09, 0.095, 0.11), nrm.y * 0.5 + 0.5) * rig.sky_ambient;
                             var surf_base = base_lin;
@@ -2183,6 +2253,12 @@ fn trace_cinematic_sample(
     let rem = max(1.0 - acc_a, 0.0);
     if (water_t >= 0.0) { cross_water(&acc_rgb, &water_tint, rem, cur_t - water_t, rig); }
     var prim_lin = acc_rgb + bg_sky * water_tint * rem;
+    // With extra fog on, the last blocks before the world border dissolve into the haze instead of ending in a cliff
+    if (U.sky6.w > 0.0 && got_first) {
+        let hp1 = ray_o + rd * first_hit_d;
+        let e = min(min(hp1.x - U.bmin.x, U.bmax.x - hp1.x), min(hp1.z - U.bmin.z, U.bmax.z - hp1.z));
+        prim_lin = mix(bg_sky, prim_lin, smoothstep(8.0, 170.0, e));
+    }
     // Apply Volumetric Fog & Tyndall God Rays!
     let vol = compute_volumetric_scatter(ray_o, rd, max(t_en, 0.5), first_hit_d, got_first, sun, rig, px, py, salt);
     prim_lin = prim_lin * vol.w + vol.xyz;

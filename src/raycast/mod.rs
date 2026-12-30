@@ -219,9 +219,11 @@ fn gather_point_lights_cpu(
         let ndotl = ((nrm[0] * lx + nrm[1] * ly + nrm[2] * lz) / d).max(0.18);
         let mut occ = 1.0f32;
         if d > 1.7 {
-            let mx = (sp[0] + lx * 0.5).floor() as i32;
-            let my = (sp[1] + ly * 0.5).floor() as i32;
-            let mz = (sp[2] + lz * 0.5).floor() as i32;
+            // aim at the lamp's nearest face, not its centre: a lamp set in the floor is not hidden by that floor
+            let mid = |a: usize| {
+                ((sp[a] + sp[a].clamp(lp[a] - 0.5, lp[a] + 0.5)) * 0.5).floor() as i32
+            };
+            let (mx, my, mz) = (mid(0), mid(1), mid(2));
             if is_ao_occ_cpu(world, mx, my, mz, clip_y) {
                 occ = 0.15;
             }
@@ -341,11 +343,23 @@ fn trace_shadow(
         let id = world.get_id(x, y, z);
         if id != 0 {
             let v = world.palette.vis(id);
+            if matches!(
+                v.shape,
+                BlockShape::SlabBottom | BlockShape::SlabTop | BlockShape::Stair { .. }
+            ) {
+                // Partial blocks shade by their real boxes, so light passes over their empty half.
+                let (boxes, n) = build_sub_boxes(v.shape, false, false, false, false);
+                let local_o = [ox - x as f32, oy - y as f32, oz - z as f32];
+                let exit = tmx.min(tmy).min(tmz);
+                if boxes[..n]
+                    .iter()
+                    .any(|b| intersect_sub_box(local_o, sun, *b, dist, exit).is_some())
+                {
+                    return 0.58;
+                }
+                continue;
+            }
             if v.is_full_cube
-                || matches!(
-                    v.shape,
-                    BlockShape::SlabBottom | BlockShape::SlabTop | BlockShape::Stair { .. }
-                )
                 || v.baked_model.as_ref().is_some_and(|b| b.casts_shadow)
             {
                 return 0.58;

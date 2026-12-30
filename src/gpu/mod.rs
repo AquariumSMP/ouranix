@@ -44,7 +44,8 @@ struct GpuBlockVis {
     custom_count: u32,
     /// Atlas tile index for still water (used when `is_waterlogged` bit 8 is set)
     water_tile: u32,
-    _pad1: u32,
+    /// Slabs and stairs: filled 2x2x2 half-cells (bit = x + 2y + 4z) for shadow and bounce rays; 0 for other shapes
+    octants: u32,
 }
 
 #[repr(C)]
@@ -384,6 +385,24 @@ pub fn reload_gpu_atlas(atlas_rgba: &[u8], grid_cols: u32, tile_px: u32, atlas_p
     if let Some(Some(eng)) = GPU_SINGLETON.get() {
         eng.update_atlas(atlas_rgba, grid_cols, tile_px, atlas_px);
     }
+}
+
+fn octant_mask(shape: BlockShape) -> u32 {
+    if !matches!(
+        shape,
+        BlockShape::SlabBottom | BlockShape::SlabTop | BlockShape::Stair { .. }
+    ) {
+        return 0;
+    }
+    let (boxes, n) = crate::palette::build_sub_boxes(shape, false, false, false, false);
+    (0..8usize)
+        .filter(|&i| {
+            let c = [i & 1, (i >> 1) & 1, i >> 2].map(|h| 0.25 + 0.5 * h as f32);
+            boxes[..n]
+                .iter()
+                .any(|b| (0..3).all(|a| b[a] < c[a] && c[a] < b[a + 3]))
+        })
+        .fold(0, |m, i| m | 1 << i)
 }
 
 /// Compact 16-bit shape encoding packed into upper half of `tile_b_shape`:
@@ -1091,7 +1110,7 @@ impl GpuEngine {
                 custom_offset,
                 custom_count,
                 water_tile: water_tile_u32,
-                _pad1: 0,
+                octants: octant_mask(v.shape),
             }
         };
 

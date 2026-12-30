@@ -243,6 +243,130 @@ fn test_pixel_level_shadow_contrast_and_dual_renderer_parity() {
     }
 }
 
+/// An open floor of slabs or stairs' lower halves must not shade itself: rays pass over the neighbour's empty half.
+#[test]
+fn test_open_bottom_slab_floor_is_lit_like_full_blocks() {
+    let assets = Path::new("assets");
+    if !assets.join("atlas_meta.json").is_file() {
+        return;
+    }
+    let _ = crate::gpu::init_gpu(assets, true);
+    let floor_of = |spec: &str| {
+        let mut w = World::new(assets);
+        let id = w.palette.get_or_insert(spec);
+        for x in -24..=24 {
+            for z in -24..=24 {
+                w.set_id(x, 63, z, id);
+            }
+        }
+        w
+    };
+    let full = floor_of("smooth_stone");
+    let slab = floor_of("smooth_stone_slab[type=bottom]");
+    let view = CameraView::new(
+        [0.5, 78.0, 4.5],
+        [0.5, 63.0, 0.5],
+        30.0,
+        [96, 96],
+        96.0,
+        "sunset",
+        None,
+    );
+    let luma = |rgba: &[u8]| {
+        let px = rgba.as_chunks::<4>().0;
+        px.iter()
+            .map(|p| (p[0] as f64 * 299.0 + p[1] as f64 * 587.0 + p[2] as f64 * 114.0) / 1000.0)
+            .sum::<f64>()
+            / px.len() as f64
+    };
+    let std_cfg = crate::gpu::RenderSettings::standard();
+    let cine_cfg = crate::gpu::RenderSettings::cinematic();
+    for (name, a, b) in [
+        (
+            "cpu",
+            render_camera_rgba_cpu_only(&full, &view, &std_cfg),
+            render_camera_rgba_cpu_only(&slab, &view, &std_cfg),
+        ),
+        (
+            "auto standard",
+            render_camera_rgba_with_meta(&full, &view, &std_cfg, None).bytes,
+            render_camera_rgba_with_meta(&slab, &view, &std_cfg, None).bytes,
+        ),
+        (
+            "auto cinematic",
+            render_camera_rgba_with_meta(&full, &view, &cine_cfg, None).bytes,
+            render_camera_rgba_with_meta(&slab, &view, &cine_cfg, None).bytes,
+        ),
+    ] {
+        let (a, b) = (luma(&a), luma(&b));
+        println!("{name}: full {a:.1} slab {b:.1}");
+        assert!(
+            (a - b).abs() < a * 0.04,
+            "{name}: slab floor luma {b:.1} must match full-block floor {a:.1}"
+        );
+    }
+}
+
+/// A lamp set flush in the floor fades out smoothly: the floor around it must not count as its own occluder.
+#[test]
+fn test_flush_sea_lantern_light_has_no_hard_edge() {
+    let assets = Path::new("assets");
+    if !assets.join("atlas_meta.json").is_file() {
+        return;
+    }
+    let _ = crate::gpu::init_gpu(assets, true);
+    let mut w = World::new(assets);
+    let floor = w.palette.get_or_insert("white_concrete");
+    let lamp = w.palette.get_or_insert("sea_lantern");
+    for x in -16..=16 {
+        for z in -16..=16 {
+            w.set_id(x, 63, z, if (x, z) == (0, 0) { lamp } else { floor });
+        }
+    }
+    // Straight down from 20 blocks above the floor: 160 px cover 16 blocks, 10 px per block
+    let view = CameraView::new(
+        [0.5, 84.0, 0.51],
+        [0.5, 64.0, 0.5],
+        43.6,
+        [160, 160],
+        96.0,
+        "night",
+        None,
+    );
+    let std_cfg = crate::gpu::RenderSettings::standard();
+    let cine_cfg = crate::gpu::RenderSettings::cinematic();
+    for (name, img) in [
+        ("cpu", render_camera_rgba_cpu_only(&w, &view, &std_cfg)),
+        (
+            "auto standard",
+            render_camera_rgba_with_meta(&w, &view, &std_cfg, None).bytes,
+        ),
+        (
+            "auto cinematic",
+            render_camera_rgba_with_meta(&w, &view, &cine_cfg, None).bytes,
+        ),
+    ] {
+        // Mean green per ring of 0.2 blocks, from 1.0 to 5.0 blocks away from the lamp centre
+        let mut rings = [(0.0f64, 0u32); 20];
+        for (i, p) in img.as_chunks::<4>().0.iter().enumerate() {
+            let (dx, dy) = ((i % 160) as f64 - 79.5, (i / 160) as f64 - 79.5);
+            let k = ((dx.hypot(dy) / 10.0 - 1.0) / 0.2).floor();
+            if (0.0..20.0).contains(&k) {
+                rings[k as usize].0 += p[1] as f64;
+                rings[k as usize].1 += 1;
+            }
+        }
+        let v: Vec<f64> = rings.iter().map(|r| r.0 / r.1 as f64).collect();
+        let drop = v.windows(2).map(|q| q[0] - q[1]).fold(0.0, f64::max);
+        println!("{name}: drop {drop:.1} rings {v:.0?}");
+        assert!(v[0] > v[19], "{name}: the lamp must light the floor: {v:.0?}");
+        assert!(
+            drop < 0.2 * (v[0] - v[19]),
+            "{name}: light falls off a cliff ({drop:.1} in 0.2 blocks): {v:.0?}"
+        );
+    }
+}
+
 #[test]
 fn test_eye_level_camera_preset_and_golden_hour_render() {
     let bounds = [-10, 64, -10, 10, 84, 10];
