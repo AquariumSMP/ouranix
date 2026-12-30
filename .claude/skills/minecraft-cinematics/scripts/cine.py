@@ -181,17 +181,16 @@ class Engine:
         r = json.load(urllib.request.urlopen(urllib.request.Request(s.url + path, data=data, headers=h), timeout=120))
         if r.get("error") or r.get("result", {}).get("isError"): raise RuntimeError(f"{path}: {str(r)[:400]}")
         return r
-    def put(s, idx, air=False, clear=False):
+    def put(s, idx, air=False, first=False):
         Y, Z, X = s.b.v.shape; pal = s.b.pal + ["minecraft:structure_void"]
-        a = np.zeros(len(idx) + 2 * clear, np.dtype([("x", "<i4"), ("y", "<i4"), ("z", "<i4"), ("p", "<u2")])); q = a[:len(idx)]
+        a = np.zeros(len(idx) + 2 * first, np.dtype([("x", "<i4"), ("y", "<i4"), ("z", "<i4"), ("p", "<u2")])); q = a[:len(idx)]
         q["y"], q["z"], q["x"] = idx.T; q["p"] = 0 if air else s.b.v[tuple(idx.T)]
         # invisible corners keep the world bounds, and so fog and view distance, constant during the whole construction
-        if clear: a[-2] = (0, 0, 0, len(pal) - 1); a[-1] = (X - 1, Y - 1, Z - 1, len(pal) - 1)
+        if first: a[-2] = (0, 0, 0, len(pal) - 1); a[-1] = (X - 1, Y - 1, Z - 1, len(pal) - 1)
         head = struct.pack("<4sI", b"OVOX", len(pal)) + b"".join(struct.pack("<H", len(e := p.encode())) + e for p in pal)
-        box = struct.pack("<I6iH", 1, 0, 0, 0, X - 1, Y - 1, Z - 1, 0) if clear else struct.pack("<I", 0)
-        s.call("/api/voxel_bin?world=cine&label=cine", raw=head + box + struct.pack("<I", len(a)) + a.tobytes())
+        s.call("/api/voxel_bin?world=cine&label=cine", raw=head + struct.pack("<II", 0, len(a)) + a.tobytes())      # no boxes: the world starts empty
     def show(s, mask):
-        if s.cur is None: s.put(np.argwhere(mask), clear=True)
+        if s.cur is None: s.put(np.argwhere(mask), first=True)
         else:
             gone, new = np.argwhere(s.cur & ~mask), np.argwhere(mask & ~s.cur)
             if len(gone): s.put(gone, air=True)

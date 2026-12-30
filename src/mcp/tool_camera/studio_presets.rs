@@ -357,6 +357,8 @@ pub(super) async fn handle_studio_preset(
                 .and_then(|v| v.as_f64())
                 .map(|v| v as f32),
             ssaa: args.get("ssaa").and_then(|v| v.as_u64()).map(|v| v as u32),
+            sun_dir: None,
+            time_sec: None,
             time_of_day: args
                 .get("time_of_day")
                 .and_then(|v| v.as_str())

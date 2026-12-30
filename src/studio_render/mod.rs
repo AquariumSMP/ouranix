@@ -43,6 +43,12 @@ pub struct StudioRenderRequest {
     /// "day" | "sunset" | "twilight" | "night" | "sweep" (continuous golden-hour -> night -> dawn cycle!)
     #[serde(default = "default_tod")]
     pub time_of_day: String,
+    /// Poster only: direction towards the sun; `y` sets the hour (0.6 day, 0.1 golden, -0.3 night). Overrides `time_of_day`.
+    #[serde(default)]
+    pub sun_dir: Option<[f32; 3]>,
+    /// Poster only: clock of clouds, water and stars, so frames rendered one by one animate them.
+    #[serde(default)]
+    pub time_sec: Option<f32>,
     #[serde(default = "default_fov")]
     pub fov_deg: f32,
     #[serde(default)]
@@ -187,6 +193,8 @@ impl Default for StudioRenderRequest {
             duration_sec: None,
             ssaa: None,
             time_of_day: default_tod(),
+            sun_dir: None,
+            time_sec: None,
             fov_deg: default_fov(),
             cam: None,
             look_at: None,
@@ -649,7 +657,11 @@ pub fn execute_studio_render(
         } else {
             None
         };
-        let settings = build_render_settings(req, 2, 1.35, poster_sweep);
+        let mut settings = build_render_settings(req, 2, req.time_sec.unwrap_or(1.35), poster_sweep);
+        if let Some(d) = req.sun_dir.filter(|d| d.iter().all(|v| v.is_finite())) {
+            settings.sun_dir_override = Some(d);
+            settings.continuous_sky = true;
+        }
         let filename = format!("{}_{}x{}_{}_{}.png", base_stem, w, h, quality, ts);
         let out_path = exports_dir.join(&filename);
 
